@@ -8,7 +8,9 @@ Google's Gemini models (Pro & Flash). It handles API interactions, token account
 data lineage tracking via manifests, and per-call failure accounting.
 
 KEY COMPONENTS:
-    - Model-per-Task routing (Pro for EX/MCQ, Flash for FR)
+    - Model-per-Task routing: each question type sets its own model in pipeline_config
+      (GENERATION_STRATEGY), e.g. a larger model for EX/MCQ and a lighter one for FR.
+      Currently all types use the same model.
     - Prefect orchestration (Retries, Logging, Artifacts)
     - Lineage tracking: Generates Manifests (intent), Prefect logs (progress), 
       and Receipts (results).
@@ -37,7 +39,7 @@ PIPELINE ARCHITECTURE:
 USAGE:
     **Terminal (CLI):**
     # 1. Standard Full Run: over all chapters of Books 3, 4, 7 
-    $ python scripts/generate_questions.py --books BOOK_3 BOOK_4 BOOK_7
+    $ python -m scripts.pipelines.generate_questions.generate_questions --books BOOK_3 BOOK_4 BOOK_7
     # 2. Partial pilot: e.g.  Book 4, MCQ questions only, first 5 chapters
     $ python scripts/generate_questions.py --books BOOK_4 --tasks MCQ_Generation --limit 5
     # 3. Canary (targeted) run: Book 3, only chapters 15, 16
@@ -47,6 +49,7 @@ USAGE:
     # 5. Thematic run: using "Theme" dir / excerpt "{theme_prefix}_{descriptive_text}_{number}.txt" 
     #    with batch size being the excerpts to be used within the same API call 
     #    NOTE: Book.THEME_DOBBY will need to defined in Book Enum
+    #          currently refused by preflight (no certified theme record yet; see ADR-P2-026)
     $ python scripts/generate_questions.py --books THEME_DOBBY --batch-size 10
     # 6. Trial run: any of the above, writing to the disposable tree
     $ python scripts/generate_questions.py --books BOOK_3 --tasks FR_Generation --limit 1 --trial
@@ -57,8 +60,8 @@ USAGE:
         if it lands in the wrong directory. 
     
     **Python (Notebook/Script):** same examples as CLI
-    >>> from scripts.generate_questions import generate_questions_pipeline
-    >>> from ds_utils.ds_constants import Book
+    >>> from sscripts.pipelines.generate_questions.generate_questions import generate_questions_pipeline
+    >>> from core.constants import Book
     >>> # 1. Standard Full Run
     >>> generate_questions_pipeline(target_books=[Book.BOOK_3, Book.BOOK_4, Book.BOOK_7])
     >>> # 2. Partial Pilot
@@ -69,7 +72,7 @@ USAGE:
     >>> generate_questions_pipeline(target_books=[Book.BOOK_3],chapter_limit=1)
     >>> # 5. Thematic Run
     >>> generate_questions_pipeline(target_books=[Book.THEME_DOBBY], batch_size=10)
-        >>> # 6. Trial Run (no --trial flag in Python; pass the directories)
+    >>> # 6. Trial Run (no --trial flag in Python; pass the directories)
     >>> import notebook_support.notebook_config as nb_cfg
     >>> generate_questions_pipeline(target_books=[Book.BOOK_3],
     ...                             chapter_limit=1,
@@ -80,8 +83,25 @@ USAGE:
 
 FAILURE HANDLING:
 
-A batch of records fails; the branch writes one quarantine entry and one call entry,
-and emits one log line.    
+Three levels, from "stop everything" to "keep going and record it":
+
+    1. **Setup failures raise** and stop the pass before any generation call (no tokens
+       spent): no strategy matched the filter, no chapter matched the filter, preflight
+       refused the corpus, API key missing, prompt template empty or missing a
+       placeholder, template token count failed. Logged by the crash handler.
+    2. **Call-level failures** (no records came back): transport (after retries),
+       no_candidates (blocked or empty), unparseable (invalid JSON or wrong shape),
+       empty_result. Each writes one quarantine entry, one call entry and one log line,
+       then the loop moves to the next call.
+    3. **Record-level failures** (records came back, some failed DTO validation):
+       dto_construction. Each rejected record is quarantined; the call still succeeds
+       and its valid records are written. A rejection rate at or above
+       REJECTION_RATE_THRESHOLD logs a warning.
+
+    Circuit breaker: MAX_FAILURES consecutive failed calls (level 2, or a call where
+    every record was rejected) abort the current strategy; other strategies still run.
+    Accounting: per call, generated = written + rejected is checked; the receipt's saved
+    totals are cross-checked against the flow's runtime totals at closeout.   
   
 -----------------------------------------------------------------------------------
 BEST PRACTICES & CONSTRAINTS:
@@ -104,7 +124,7 @@ BEST PRACTICES & CONSTRAINTS:
         (e.g., `--batch-size 10`) so they are all loaded into one prompt context.
 ------------------------------------------------------------------------------------
 Author: Reema Sipra
-Date: November 2025 (updated Jul 2026)
+Date: November 2025 (updated Nov 2026)
 
 Attribution:
     This pipeline architecture and strategy (key components listed such as model-per-task,
@@ -116,39 +136,6 @@ Attribution:
     programmer for code refinement, troubleshooting complex logic, and iterative 
     design of MLOps best practices.
 -----------------------------------------------------------------------------------
-## TODO: preserve raw LLM response on quarantine
-
-**Problem**
-Quarantine currently records the failure reason but not the raw LLM response.
-When a record fails to construct, the jsonl checkpoint is dumped from the DTO —
-so a failed record leaves no trace of what the LLM actually returned. Diagnosing
-a bad pass means seeing "3 records quarantined, missing `hint`" with no way to
-inspect the response that caused it.
-
-**Fix**
-On quarantine write, include the raw response text for the failing record
-alongside the existing fields:
-
-- `syn_id`
-- `batch_key` — (book, chapter, type, chunk)
-- `reason` — parse failure / missing syn_id / construction failure + field
-- `raw_response` — the LLM output for this record, unmodified
-- `pass` — lexical / semantic / generation
-- `timestamp`
-
-Successes don't need this; the DTO dump is faithful for those. Quarantine +
-checkpoint together are the complete picture.
-
-**Scope**
-- [ ] Enrichment pipeline — build in from the start, quarantine write is new code
-- [ ] Generation pipeline — confirm current behaviour, close the same gap if raw
-      response is discarded on failure
-
-**Notes**
-Where the record failed to parse at all (no valid JSON), `raw_response` may be
-the whole batch response rather than a per-record slice. Acceptable — record
-which it is in `reason`.
-
 """
 ## SETUP
 import os
@@ -890,7 +877,6 @@ def create_strategy_batch_metadata(pipeline_run_id: str,  # Level 1 (pipeline ru
             "temperature": strategy['temperature'],
             "top_p": strategy['top_p'],
             "max_tokens": strategy['max_output_tokens'],
-            "candidate_count": strategy.get('candidate_count', 1)
         }
     }
 
@@ -901,10 +887,10 @@ def check_response_usable(response):
     return the appropriate diagnostics.
 
     Four states are considered for response (3 of them are unusable):
-    - no candidate (prompt blocked), 
-    - a candidate whose finish reason isn’t STOP/MAX_TOKENS (output blocked:
+    - no response (prompt blocked), 
+    - a response whose finish reason isn’t STOP/MAX_TOKENS (output blocked:
       SAFETY, RECITATION, … etc),
-    - a candidate with no parts (empty for another reason), or
+    - a response with no parts (empty for another reason), or
     - usable.
 
     Returns:
