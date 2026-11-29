@@ -1663,7 +1663,7 @@ def generate_questions_pipeline(target_books: List[Book],
     # the certified bytes. Raises ValueError on any problem: the run stops here, before any
     # API setup or manifest, and the error is logged by the crash handler (terminal + run log).
     preflight_result = run_preflight(target_folder, chapter_file_paths)
-    logger.info("✅ Preflight passed: certified corpus %s, %d chapters verified",
+    logger.info("✅ Preflight passed: certified corpus %s, %d chapter(s) verified",
                 preflight_result.corpus_id, len(chapter_file_paths))
 
     # A.6: Instantiate client object and configure the pipeline API

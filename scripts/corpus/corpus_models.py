@@ -260,7 +260,6 @@ class ChapterSchema(BaseModel):
     # fingerprint of file content
     sha256: Sha256Hex = Field(
         ...,
-        pattern=r"^[0-9a-f]{64}$",
         description="SHA-256 of the raw file bytes. The run-time integrity check.")
 
 class BookSchema(BaseModel):
@@ -344,7 +343,7 @@ class CorpusSchema(BaseModel):
         - path: relative and inside corpus_root (no leading '/', no '..'), so preflight
           only ever hashes files inside the DVC-tracked folder.
         - hash: format enforced by the Sha256Hex type on the field, so a malformed value
-+         fails at load instead of as an unexplained mismatch in preflight.
+         fails at load instead of as an unexplained mismatch in preflight.
 
         Collects every bad entry and raises once. Matching against disk: changed_evidence.
         """
