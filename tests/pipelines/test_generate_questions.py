@@ -1,0 +1,307 @@
+"""
+Tests for scripts/pipelines/generate_questions/generate_questions.py.
+
+- get_chapters: reads the given folder, filters by chapter number
+- process_and_save_response: lineage stamping (ADR-P2-027)
+- the flow: happy path and every failure branch, with the API faked
+
+Flow tests run the REAL generate_questions_pipeline with the outside world replaced:
+invented chapter files in tmp_path, preflight returning a result for those files (preflight
+has its own tests), no API key, no token counting, no pacing sleeps, and make_api_call
+returning a crafted response. All artifacts go to tmp_path.
+
+Replaces scratch_test_generation_branches.py (scenarios 1-9).
+"""
+# pylint: disable=missing-function-docstring   # test names describe the check
+import json 
+import logging
+import time as _real_time
+from types import SimpleNamespace as NS
+
+import pytest
+
+from core.constants import Book
+import scripts.pipelines.generate_questions.generate_questions as gen
+from core.telemetry import FailureMode
+from scripts.corpus.preflight import PreflightResult
+
+SHA = "a" * 64
+CORPUS_ID = "0123456789abcdef"
+
+
+def make_question(n: int = 1) -> dict:
+    """One parsed LLM question (LLM fields only), invented text: no corpus text in tests."""
+    return {
+        "question_type": "FR",
+        "question": f"What colour is invented test door {n}?",
+        "answer": "Blue",
+        "mcq_options": None,
+        "llm_predicted_category": "Character Detail",
+        "llm_predicted_difficulty": "Medium",
+        "source_reference": "Prisoner Of Azkaban Chapter 01",
+        "source_quote": f"Invented test door {n} was painted blue.",
+    }
+
+
+BAD = {"question": "x"}       # parses as a record, fails DTO construction
+
+# =====================================================================================
+# get_chapters
+# =====================================================================================
+def test_get_chapters_reads_the_given_folder(tmp_path):
+    for n in (1, 2, 12):
+        (tmp_path / f"prisoner_of_azkaban_chapter_{n:02d}.txt").write_text("x")
+    paths = gen.get_chapters.fn([Book.BOOK_3], target_book_folder=tmp_path, chapter_filter=[1, 12])
+    assert [p.name for p in paths] == ["prisoner_of_azkaban_chapter_01.txt",
+                                       "prisoner_of_azkaban_chapter_12.txt"]
+
+
+# =====================================================================================    
+# process_and_save_response: lineage stamping (ADR-P2-027).
+# =====================================================================================
+FILE = "book_chapter_01.txt"
+
+def make_metadata(chapter_sha256: dict) -> dict:
+    """Batch metadata with only the keys process_and_save_response reads."""
+    return {
+        "corpus_id": CORPUS_ID,
+        "source_chapter_sha256": chapter_sha256,
+        "model_name": "test-model",
+        "timestamp": "2026-11-27T12:00:00+00:00",
+        "prompt_id": "fr_master_prompt_test.txt",
+        "generation_strategy_version": "generation_strategy_test",
+        "question_type": "FR",
+        "identifiers": {"pipeline_name": "pipe_q_gen_test"},
+    }
+
+
+def run_process(tmp_path, chapter_sha256: dict):
+    """Call process_and_save_response with one invented question; return its outputs and the file"""
+    out = tmp_path / "q.jsonl"
+    drafts, quarantine, generated = gen.process_and_save_response(
+        run_id="run",
+        batch_id="batch",
+        call_id="call",
+        llm_pass="generation",
+        parsed_response=[make_question()],
+        output_file=out,
+        full_metadata=make_metadata(chapter_sha256),
+        finish_reason="STOP",
+        logger=logging.getLogger("test")
+    )
+    return drafts, quarantine, generated, out
+
+
+def test_lineage_stamped_on_dto_and_file(tmp_path):
+    drafts, quarantine, generated, out = run_process(tmp_path, {FILE: SHA})
+
+    assert generated == 1
+    assert quarantine == []
+    assert len(drafts) == 1
+    assert drafts[0].corpus_id == CORPUS_ID
+    assert drafts[0].source_chapter_sha256 == {FILE: SHA}
+
+    record = json.loads(out.read_text(encoding="utf-8").splitlines()[0])
+    assert record["corpus_id"] == CORPUS_ID
+    assert record["source_chapter_sha256"] == {FILE: SHA}
+
+
+def test_malformed_sha_quarantined(tmp_path):
+    drafts, quarantine, generated, out = run_process(tmp_path, {FILE: "abc"})
+
+    assert generated == 1                        # parsed, then rejected at DTO construction
+    assert drafts == []
+    assert len(quarantine) == 1
+    assert not out.exists() or out.read_text(encoding="utf-8") == ""   # nothing written
+    
+
+# =====================================================================================
+# The flow, with the API faked
+# =====================================================================================
+class _NoSleepTime:
+    """
+    Stand-in for `time` inside the generation module ONLY: sleep is a no-op, everything
+    else is real. Patching time.sleep itself would patch the global time module, and
+    Prefect's own retry backoff would stop waiting too.
+    """
+    def __getattr__(self, name):
+        return getattr(_real_time, name)
+
+    def sleep(self, *_):
+        pass
+
+
+@pytest.fixture
+def gen_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-argument
+    """
+    Everything the flow needs, offline, in tmp_path. Returns a namespace with:
+      run(fake_call, chapters, batch_size) -> NS(run_id, actuals, calls, quarantine,
+                                                 questions, manifest, log_text)
+    """
+    # invented chapter files (named like the real corpus so get_chapters selects them)
+    books = tmp_path / "books"
+    books.mkdir()
+    for n in range(1, 7):
+        (books / f"prisoner_of_azkaban_chapter_{n:02d}.txt").write_text(
+            f"Invented chapter {n}. Invented test door {n} was painted blue.", encoding="utf-8")
+
+    dirs = {name: tmp_path / name for name in ("runs", "output", "manifests", "logs")}
+    for d in dirs.values():
+        d.mkdir()
+
+    # the outside world, replaced
+    monkeypatch.setattr(gen, "determine_target_folder", lambda target_books: books)
+    monkeypatch.setattr(gen, "run_preflight", lambda folder, paths: PreflightResult(
+        corpus_id=CORPUS_ID, chapter_sha256={p.name: SHA for p in paths}))
+    monkeypatch.setattr(gen, "configure_api", lambda *a, **k: None)          # no API key needed
+    monkeypatch.setattr(gen, "measure_template_tokens", lambda *a, **k: 100)  # no count_tokens call
+    monkeypatch.setattr(gen, "time", _NoSleepTime())                          # no RPM pacing
+    # the report shows the output folder relative to PROJECT_ROOT; tmp_path is outside the
+    # repo, so point PROJECT_ROOT at tmp_path for the test (restored afterwards)
+    monkeypatch.setattr(gen.nb_cfg, "PROJECT_ROOT", tmp_path)
+
+    prefect_logger = logging.getLogger("prefect")
+    handlers_before = list(prefect_logger.handlers)
+
+    def read_jsonl(path):
+        if not path.exists():
+            return []
+        return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+    def run(fake_call, chapters=1, batch_size=2):
+        monkeypatch.setattr(gen, "make_api_call", fake_call)
+        receipt_path, _ = gen.generate_questions_pipeline(
+            target_books=[Book.BOOK_3], tasks_to_run=["FR_Generation"],
+            chapter_limit=chapters, batch_size=batch_size,
+            runs_dir=dirs["runs"], output_dir=dirs["output"],
+            manifests_dir=dirs["manifests"], logs_dir=dirs["logs"])
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        run_id = receipt["run_id"]
+        log_path = dirs["logs"] / f"{run_id}.log"
+        manifest_path = dirs["manifests"] / f"{run_id}_generation_manifest.json"
+        return NS(
+            run_id=run_id,
+            actuals=receipt["actuals"],
+            calls=read_jsonl(dirs["runs"] / receipt["calls_file"]),
+            quarantine=read_jsonl(dirs["runs"] / f"{run_id}_generation_quarantine.jsonl"),
+            questions=[q for p in sorted(dirs["output"].glob(f"{run_id}_*.jsonl"))
+                       for q in read_jsonl(p)],
+            manifest=(json.loads(manifest_path.read_text(encoding="utf-8"))
+                      if manifest_path.exists() else None),
+            log_text=log_path.read_text(encoding="utf-8") if log_path.exists() else "",
+        )
+
+    yield NS(run=run)
+
+    # the flow attaches a file handler to the process-wide "prefect" logger on every run;
+    # remove ours so later tests don't keep writing to this test's log file
+    for handler in list(prefect_logger.handlers):
+        if handler not in handlers_before:
+            prefect_logger.removeHandler(handler)
+            handler.close()
+
+
+def returns(response):
+    """A fake make_api_call that always returns `response`."""
+    return lambda *a, **k: response
+
+
+def raise_transport(*a, **k):
+    raise RuntimeError("simulated transport failure")
+
+
+# --- happy path ----------------------------------------------------------------------
+def test_flow_happy_path_writes_questions_with_lineage(gen_env, fake):
+    result = gen_env.run(returns(fake.text_response(json.dumps([make_question(1),
+                                                                make_question(2)]))),
+                         chapters=2)
+    assert result.actuals["failed_calls"] == {}
+    assert result.actuals["records_written"] == 2
+    assert result.actuals["record_accounting_consistent"] is True
+    assert result.quarantine == []
+    assert len(result.questions) == 2
+    expected = {"prisoner_of_azkaban_chapter_01.txt": SHA,
+                "prisoner_of_azkaban_chapter_02.txt": SHA}
+    for q in result.questions:
+        assert q["corpus_id"] == CORPUS_ID
+        assert q["source_chapter_sha256"] == expected      # the call's whole batch
+    assert result.manifest["scope"]["corpus_id"] == CORPUS_ID
+    assert result.manifest["scope"]["chapter_sha256"] == expected
+
+
+# --- call-level failures (no records came back) --------------------------------------
+CALL_LEVEL = [
+    # (id, make_api_call builder (takes `fake`), mode, tokens recorded?, raw evidence kept?)
+    ("transport", lambda f: raise_transport, FailureMode.TRANSPORT, False, False),
+    ("no_candidates", lambda f: returns(f.resp([], None, prompt_feedback="block_reason: SAFETY")),
+     FailureMode.NO_CANDIDATES, True, False),
+    ("unparseable: not JSON", lambda f: returns(f.text_response("not json")),
+     FailureMode.UNPARSEABLE, True, True),
+    ("unparseable: wrong shape", lambda f: returns(f.text_response(json.dumps({"question": "x"}))),
+     FailureMode.UNPARSEABLE, True, True),
+    ("empty result", lambda f: returns(f.text_response("[]")),
+     FailureMode.EMPTY_RESULT, True, True),
+]
+
+
+@pytest.mark.parametrize("label, build, mode, has_tokens, has_raw", CALL_LEVEL,
+                         ids=[c[0] for c in CALL_LEVEL])
+def test_flow_call_level_failure(gen_env, fake, label, build, mode, has_tokens, has_raw):
+    result = gen_env.run(build(fake))
+    assert result.actuals["failed_calls"] == {mode.value: 1}, label
+    assert len(result.calls) == 1
+    call = result.calls[0]
+    assert call["failure_mode"] == mode.value
+    assert call["records_written"] == 0
+    assert call["all_rejected"] is None                # doesn't apply to failed calls
+    assert bool(call["tokens"]) is has_tokens
+    assert len(result.quarantine) == 1
+    entry = result.quarantine[0]
+    assert entry["failure_mode"] == mode.value
+    assert entry["record_ids"] is None                 # failed before any DTO existed
+    assert (entry["raw_record"] is not None) is has_raw
+    assert result.questions == []
+
+
+# --- record-level failures (records came back, some failed DTO validation) -----------
+def test_flow_all_records_rejected(gen_env, fake):
+    result = gen_env.run(returns(fake.text_response(json.dumps([BAD]))))
+    assert result.actuals["failed_calls"] == {}        # not a call-level failure
+    call = result.calls[0]
+    assert call["failure_mode"] is None
+    assert call["all_rejected"] is True
+    assert call["records_written"] == 0
+    assert call["quarantined"] == {FailureMode.DTO_CONSTRUCTION.value: 1}
+    assert len(result.quarantine) == 1
+    assert result.quarantine[0]["record_ids"]          # record-level: the record's syn_id
+    assert result.quarantine[0]["raw_record"]
+
+
+@pytest.mark.parametrize("records, expect_warning", [
+    ([make_question(1), BAD, BAD, BAD], True),         # 75% rejected >= threshold
+    ([make_question(1), make_question(2), BAD], False),   # 33% rejected < threshold
+], ids=["high rejection warns", "low rejection silent"])
+def test_flow_partial_rejection(gen_env, fake, records, expect_warning):
+    n_bad = sum(r is BAD for r in records)
+    rate = n_bad / len(records)
+    assert (rate >= gen.REJECTION_RATE_THRESHOLD) is expect_warning, \
+        f"scenario assumes threshold {gen.REJECTION_RATE_THRESHOLD}"
+
+    result = gen_env.run(returns(fake.text_response(json.dumps(records))))
+    call = result.calls[0]
+    assert result.actuals["failed_calls"] == {}
+    assert call["failure_mode"] is None
+    assert call["all_rejected"] is False               # some records were written
+    assert call["records_written"] == len(records) - n_bad
+    assert call["quarantined"] == {FailureMode.DTO_CONSTRUCTION.value: n_bad}
+    assert len(result.quarantine) == n_bad
+    assert ("high rejection rate" in result.log_text) is expect_warning
+
+
+# --- circuit breaker -------------------------------------------------------------------
+def test_flow_circuit_breaker_stops_after_max_failures(gen_env):
+    # 6 one-chapter calls, every call fails -> the strategy stops after MAX_FAILURES
+    result = gen_env.run(raise_transport, chapters=6, batch_size=1)
+    assert len(result.calls) == gen.MAX_FAILURES
+    assert result.actuals["failed_calls"] == {FailureMode.TRANSPORT.value: gen.MAX_FAILURES}
+    

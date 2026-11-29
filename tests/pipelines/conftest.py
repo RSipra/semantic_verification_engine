@@ -9,6 +9,7 @@ import logging
 from types import SimpleNamespace as NS
 
 import pytest
+from prefect.testing.utilities import prefect_test_harness
 
 import scripts.pipelines.generate_questions.generate_questions as gen
 
@@ -59,3 +60,16 @@ def plain_logger(monkeypatch):
     logger = logging.getLogger("pipeline-tests")
     monkeypatch.setattr(gen, "get_run_logger", lambda: logger)
     return logger
+
+# --- Prefect ------------------------------------------------------------------------
+@pytest.fixture(scope="session")
+def prefect_backend():
+    """
+    One temporary Prefect backend for the whole test session (flow tests only).
+
+    Running a flow needs a Prefect API. Without this, each flow run starts its own
+    temporary server (slow, and it timed out in the scratchpads). Session scope: started
+    once, shared by every flow test, shut down at the end.
+    """
+    with prefect_test_harness():
+        yield
