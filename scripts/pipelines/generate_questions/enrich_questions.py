@@ -724,9 +724,11 @@ def enrich_with_llm_cols(run_id: str,
 
     # baseline record of run completion
     actuals = json.loads(receipt_path.read_text())["actuals"]
+    # "n/a" when no records came back: a rate over zero records is meaningless
+    rate_text = f"{run_failure_rate:.1%}" if total_processed else "n/a"
     logger.info(
-        "Run %s complete: %d/%d records rejected (%.1f%%); failed calls: %s; batch loss: %s",
-        run_id, total_quarantined, total_processed, run_failure_rate * 100,
+        "Run %s complete: %d/%d records rejected (%s); failed calls: %s; batch loss: %s",
+        run_id, total_quarantined, total_processed, rate_text,
         format_counts(actuals["failed_calls"]), actuals["batch_loss_count"],
     )
     #  log warning if run failure rate exceeds threshold
