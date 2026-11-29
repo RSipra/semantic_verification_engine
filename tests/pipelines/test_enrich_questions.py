@@ -179,13 +179,14 @@ def enr_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-a
             return []
         return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
 
-    def run(fake_call, dtos):
+    def run(fake_call, dtos, configuration=CONFIG):
         monkeypatch.setattr(enr, "make_api_call", fake_call)
         run_id = "test_enrich"
         out_dtos, quarantine = enr.enrich_with_llm_cols(
-            run_id=run_id, dto_list=dtos, configuration=CONFIG,
+            run_id=run_id, dto_list=dtos, configuration=configuration,
             runs_dir=runs_dir, output_dir=output_dir)
-        receipt = json.loads((runs_dir / f"{run_id}_{LLM_PASS}_receipt.json")
+        llm_pass = configuration["llm_pass"]
+        receipt = json.loads((runs_dir / f"{run_id}_{llm_pass}_receipt.json")
                              .read_text(encoding="utf-8"))
         return NS(dtos=out_dtos, quarantine=quarantine, actuals=receipt["actuals"],
                   calls=read_jsonl(runs_dir / receipt["calls_file"]))
@@ -281,4 +282,60 @@ def test_flow_call_level_failure(enr_env, fake, batch, label, build, mode, error
     assert result.actuals["batch_loss_count"] == N      # every sent record lost with the call
     assert result.actuals["record_accounting_consistent"] is True
     assert result.calls[0]["failure_mode"] == mode.value
-    
+
+
+# =====================================================================================
+# Semantic pass: chained onto the lexical pass's output
+# =====================================================================================
+SEMANTIC = enr.semantic_config
+ 
+# Fields the semantic pass adds, with invented values. Checked against the config below.
+SEM_FIELDS = {
+    "semantic_entity_refs": ["Invented Test Door"],
+    "semantic_lore_concepts": ["Invented colour lore"],
+}
+ 
+ 
+def test_semantic_fields_match_config():
+    assert set(SEM_FIELDS) == set(SEMANTIC["enrichment_fields"])
+ 
+ 
+@pytest.fixture
+def lex_dtos(batch):
+    """The lexical pass's output for `batch`: the semantic pass's input."""
+    results, quarantine = run_convert(batch, good_records(batch))
+    assert quarantine == []
+    return results
+ 
+ 
+def semantic_records(dtos):
+    return [{"question_id": d.syn_id, **SEM_FIELDS} for d in dtos]
+ 
+ 
+def test_semantic_convert_keeps_lexical_fields(lex_dtos):
+    results, quarantine = enr.convert_to_dto(
+        semantic_records(lex_dtos), lex_dtos, SEMANTIC, run_id="test_run",
+        llm_pass=SEMANTIC["llm_pass"], call_id="FR_batch0", finish_reason="STOP")
+    assert quarantine == []
+    assert len(results) == N
+    for r in results:
+        assert isinstance(r, SEMANTIC["output_dto"]["FR"])
+        assert r.semantic_entity_refs == SEM_FIELDS["semantic_entity_refs"]
+        assert r.hint_1 == LEX_FIELDS["hint_1"]                     # carried from pass 1
+        assert r.lex_enrich_prompt_version == CONFIG["prompt_id"]   # pass 1's version kept
+        assert r.semantic_enrich_prompt_version == SEMANTIC["prompt_id"]
+ 
+ 
+def test_flow_semantic_happy_path(enr_env, fake, lex_dtos):
+    response = fake.text_response(json.dumps(semantic_records(lex_dtos)))
+    result = enr_env.run(returns(response), lex_dtos, configuration=SEMANTIC)
+    assert len(result.dtos) == N
+    assert result.quarantine == []
+    assert result.actuals["records_written"] == N
+    assert result.actuals["record_accounting_consistent"] is True
+ 
+ 
+def test_flow_semantic_rejects_lexical_pass_input(enr_env, fake, batch):
+    # the semantic pass takes the lexical pass's output; raw drafts are refused up front
+    with pytest.raises(TypeError, match="instances of"):
+        enr_env.run(returns(fake.text_response("[]")), batch, configuration=SEMANTIC)
