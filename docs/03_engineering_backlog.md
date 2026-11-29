@@ -1,10 +1,11 @@
-
 # Engineering Backlog
 
 ## Now / Next
-1. Test suite cleanup (§1)
-2. Pipeline migration → remove old SDK (§8, §9)
-3. Validate main in a container build (§10)
+1. Pre-book-run report items: "calls needing attention" list + circuit-breaker stop reason in the receipt (§8)
+2. E6 claim-decomposition experiment (notebook) + prompt-file validation at load (§8)
+3. First full book run
+4. FastAPI service layer + architecture diagram + README (§3, §13)
+5. Validate main in a container build (§10)
 ---
 
 ## 1. Testing
@@ -13,13 +14,21 @@
 - [ ] SessionReport serialization roundtrip test
 - [ ] Edge case replay runner for evaluator regression
 - [X] llm_service test suite rewritten for google-genai (fake client, real SDK/httpx errors, classifier + cascade + warmup signals,   status-code contract test) — PR #10
-- [ ] **Test suite cleanup PR** — pre-existing failures unrelated to the SDK migration (establish a green baseline before the offline refactor):
+- [X] **Offline pipeline test suite** (Nov 2026) — replaces the four untracked scratchpads:
+  - `tests/pipelines/conftest.py`: fake API responses, plain logger, session-scoped Prefect test backend
+  - `test_pipeline_helpers.py`: response guard, token metrics, template token count, JSON extraction, quarantine builder/writer
+  - `test_generate_questions.py`: `get_chapters`, lineage stamping, and the real flow offline (happy path with lineage end to end, five call-level failures, all-rejected, partial rejection, circuit breaker)
+  - `test_enrich_questions.py`: helpers, `convert_to_dto`, lexical flow (happy path, rejection, eight call-level failures with receipt accounting), semantic pass chained onto lexical output
+  - `tests/core/test_telemetry.py`: call-entry consistency validators
+- [X] **Corpus package tests** (Nov 2026) — `tests/corpus/`: corpus record models, qualify_corpus, sampling (select/show/promote), evidence files, references, preflight
+- [ ] **Test suite cleanup PR (runtime)** — pre-existing failures unrelated to the SDK migration (establish a green baseline before the offline refactor):
   - 6 files fail at collection: stale imports from moved modules (`test_experiment_prompt`, `test_gamecontroller`, `test_gameview`, `test_question`, `test_trivia`, `test_warmup`)
   - `test_structured_evaluators`: 19 failures — tests call old private names (`_check_numeric_answer` etc.); functions are now public
   - `test_player_str`: fails on Python 3.12 only (str-mixin enum formatting changed) — build expected string from `house.value`
   - `test_router::test_dispatch_log_emits_info`: expected `extra` missing the new `"stage": "router"` key
   - `test_ex_evaluator::test_ex_evaluator_with_ambiguous_incorrect_answer`: `@patch` / fixture argument order (patch args must come first)
 - [ ] Run the game locally the same way the container does (`PYTHONPATH=src python src/game_app/main.py`), not only via `-m` / pytest — the container found a bug local runs missed
+- [ ] Test tidy: `_NoSleepTime` is duplicated in the two flow test files — move into `tests/pipelines/conftest.py` at a third use
 
 ## 2. Observability
 - [ ] Add main and controller lifecycle events
@@ -46,6 +55,7 @@
 
 ## 3. Architecture
 - [ ] Move notebook_support outside src
+- [ ] **`notebook_config.py` is the de facto project path config** (`PROJECT_ROOT`, `BOOK_TEXT`, pipeline log dirs) despite its name and location — move to a core paths module with one import update across the repo; consider dropping its print-on-import. Do with the src layout refactor
 - [ ] Audit runtime dependencies after notebook_support separation.
   - Generate clean production requirements.txt
   - Verify container builds using runtime dependencies only
@@ -56,9 +66,11 @@
   - Convert system_signals into persistent runtime state for readiness tracking (INIT → WARMING → READY)
   - Decouple session warmup from application startup to enable non-blocking intro UX
 - [ ] Introduce event-based controller logging (optional future refactor)
-- [ ] **Single LLM gateway (ADR proposed)** — one core primitive owning the provider boundary (client, error classification, retry policy, observability hooks) + domain wrappers (runtime judge, offline generation). Extract the core from `llm_service` during the pipeline migration, against two real callers
+- [ ] **Single LLM gateway (ADR proposed)** — one core primitive owning the provider boundary (client, error classification, retry policy, observability hooks) + domain wrappers (runtime judge, offline generation). Extract the core from `llm_service` against two real callers
+  - When the offline pipeline moves onto it: record the model that actually *served* each call (call entry `model`, per-record `generation_model`), not the configured one — they diverge once fallback applies
 - [ ] Decide `src/core` vs `src/engine/services` location for the shared LLM core
-- [ ] Tracer lab imports shared functions from `llm_service` instead of duplicating them
+- [ ] **Src layout refactor** (after the shared-helpers extraction, §8): move offline pipelines from `scripts/` into `src` as a library, scripts become thin entry points; target layout: `core` (system-wide), `offline` (generation, enrichment, validation, context feature layer), `runtime` (engine + game_app)
+- [~] ~~Tracer lab imports shared functions from `llm_service` instead of duplicating them~~ — superseded: tracer frozen as a stage snapshot (ADR-P2-025)
 
 ---
 
@@ -94,13 +106,20 @@
 
 ## 7. Deferred / Exploration
 - [ ] Consider streaming evaluation via FastAPI WebSocket
+- Experiments (E1–E6) are tracked separately in `experiments_and_investigations.md`, not here
 
 ---
 
-## 8. Generation Pipeline (Phase 2)
+## 8. Generation & Enrichment Pipelines (Phase 2)
+
+### Before the first book run
+- [ ] **"Calls needing attention" list in the report** — generation: question type × chapters + failure cause; enrichment: question type × call id + cause. Lets the user decide which chapters / calls to redo
+- [ ] **Circuit-breaker stop reason in the receipt** — a strategy aborted after `MAX_FAILURES` is currently only visible in the log
+- [ ] **E6 claim decomposition** (experiment, notebook) — see experiments doc. Only the generate-as-claims arm changes the generation prompt; a separate decomposition pass would not block the book run
+- [ ] **Prompt-file validation at load** — required placeholders present, no unknown placeholders, prompt version recorded in the manifest. Sequenced with E6 (E6 changes the prompts)
 
 ### Open decisions
-- [ ] **Prompt + strategy versioning mechanism** — **Prompt + strategy versioning — which marker is authoritative.** `prompt_id` is now the version recorded in receipts and stamped on every record (commit c92b617), replacing the prompt filename.
+- [ ] **Prompt + strategy versioning — which marker is authoritative.** `prompt_id` is now the version recorded in receipts and stamped on every record (commit c92b617), replacing the prompt filename.
 
   The remaining question is which should be the single source of truth: `prompt_id` or the filename. The safer approach is to make `prompt_id` authoritative and derive the filename from it. That way, a mismatch fails immediately when the code loads, rather than silently changing the version recorded in receipts.
 
@@ -118,6 +137,7 @@
   The change would affect the schema, enrichment prompt, and possibly FR evaluator routing. The evaluator currently routes based on `question_type` and ignores category, which may be because the current category field is unreliable. Resolve this during prompt testing.
 - [ ] **ADR-P2-024 second nested field** — a further nested field in the enrichment/validation schemas is suspected to benefit from flattening; not yet identified. ADR left open to accumulate instances.
 - [ ] **`PipelineMetadata` required-vs-Optional ordering** — `lex_enrich_prompt_version` and `semantic_enrich_prompt_version` are required but only knowable post-enrichment; `generation_prompt_version` is Optional but knowable at generation. Backwards relative to pipeline sequence. Confirms why DraftQuestion needs all-Optional.
+- Source attribution check in validation → pending design change #8 (`pending_design_changes.md`)
 
 ### Validation gaps (enrichment fields)
 - [ ] **Carry the tracer's enrichment audit into `qa_validation`** — the LLM Judge pass on hints, explanations and answer variations exists as tracer notebook work (§ 3.4) and does not run on pipeline output, so pipeline-generated hints have had no audit. See notebook § 3.4.1 for the three failure modes and what catches each.
@@ -130,31 +150,49 @@
 - [ ] **Directory layout** — move to per-run folder for operational artifacts: `07_pipeline_logs/runs/{run_id}/` holding manifest, log, receipt. Generated questions stay in `08_generated/` (data vs. metadata have different lifecycles; logs may be pruned, data is consumed downstream).
 - [X] **Job-level log** one row per API call: `job_id`, `batch_id`, `run_id` model, versions, token breakdown, `finish_reason`, hyperparameters, timestamp, question count. Delivered as `{run_id}_{llm_pass}_calls.jsonl` (commits 7–8), with `GenerationCallEntry` / `EnrichmentCallEntry` in `core/telemetry.py` as the shapes. Per-pass rather than one appended file at top level, since `llm_pass` in the filename is what stops one pass overwriting another. The receipt derives its totals from this file at write time, so the two levels cannot disagree.
 - [ ] **Run-level delta report** — reconcile planned (manifest) against produced (questions jsonl) against accounted (calls jsonl). The receipt's record counts are a breakdown, not a check: `records_rejected` is derived as the remainder, so the identity cannot disagree with itself. Comparing against what actually reached disk is the only check that can fail.      
+- [ ] **One questions file per run** (`{run_id}_generation_questions.jsonl` via `build_run_artifact_path`) instead of one per call; records already carry question_type, syn_id, source_reference. Update enrichment's standalone input and the report's output-artifacts line
+- [ ] **Master run summary across passes** — built with the orchestrator (pending design change #4); per-pass reports stay until then
 
 ### Code TODOs
-- [ ] **Migrate pipeline LLM calls to google-genai** — `generate_questions.py` (rebuild the 503-only retry policy without `google.api_core.retry`) and `probe_api.py` (redesign around the new retry approach). Ideally on the shared LLM core (see §3). Unblocks removing `google-generativeai` (§9)
+- [X] **Migrate pipeline LLM calls to google-genai** (done Nov 2026; `probe_api.py` — confirm) — `generate_questions.py` (rebuild the 503-only retry policy without `google.api_core.retry`) and `probe_api.py` (redesign around the new retry approach). Ideally on the shared LLM core (see §3). Unblocks removing `google-generativeai` (§9)
 - [ ] **Cross-strategy pacing gap** — rate-limit delay only paces within a strategy (`i` resets per question type), so the first job of each strategy fires immediately after the previous strategy's last call. Limits are per-key across all calls: loop position ≠ time since last call. Proper fix: elapsed-time pacing at every call site. Low priority at 10 RPM. (TODO also in `generate_questions.py`)
 - [X] Rename `fr_master_prompt._v0.2.txt` — stray dot before `_v0.2`
 - [ ] **Enrichment writes no log file** — only generation calls `configure_file_logging`, so enrichment's Prefect output reaches the UI and terminal but nothing on disk. Belongs to the orchestrator, which should set logging up once for all three passes, same as the manifest.
 - [ ] **Enrichment writes no manifest** — generation does. An enrichment pass's plan is the previous pass's receipt, so there is nothing new for a per-pass manifest to declare; one run-level manifest covering all three passes is the orchestrator's job. `save_run_manifest` would also currently crash on an enrichment strategy — it pops `json_response_schema` by name, and enrichment configs carry `input_dto` / `output_dto`, which are classes and not JSON-serializable.
 - [ ] **`retrive_dto_from_jsonl_file` is only called with a hardcoded path** and builds `DraftQuestion` only, so it reads generation output and cannot reload a later pass's checkpoint. Both block `--resume`.
 - [ ] Rename `retrive_dto_from_jsonl_file` → `retrieve_...` (typo)
+- [ ] **Extract shared pipeline helpers** into a neutral common module (builder, write_quarantine, append_jsonl, check_response_usable, calculate_token_metrics, make_api_call, receipt/report). In the same refactor:
+  - add a `record_call_failure` helper for the repeated call-level failure block (quarantine entry + call entry + log), designed from the real branches in both pipelines
+  - `create_run_report` crashes if the output folder is not under `PROJECT_ROOT` (tests patch it) — make the path display robust
+  - rename `chunk` → `batch` (pending design change #7) and enrichment's `total_processed` / `total_quarantined` → `total_generated`-style names to match generation
+- [ ] **Generation flow refactor** — break the long call-loop body into helpers (e.g. `run_generation_call` returning an outcome), so the flow keeps only pacing, circuit breaker and the call
+- [ ] **One source for call ids** — `process_and_save_response` takes run/batch/call ids as parameters *and* in `full_metadata["identifiers"]`; read them from `full_metadata` only. Do with the flow refactor
+- [ ] **Call metadata redundancy** — `full_metadata["source_files"]` (joined string) duplicates the keys of `source_chapter_sha256`; check readers before removing
+- [ ] **Record API attempts per call** — retries (SDK 503 retry + Prefect task retries) are invisible in the calls log and receipt. Add `attempts` (Prefect `run_count`) to call entries, `api_attempts` to the receipt. SDK-level attempts are not reported by the SDK
+- [ ] **`llm_pass` on every pipeline log line** — lex and semantic enrichment share one flow, so logs are ambiguous; add it to the LoggerAdapter context + log format
+- [ ] **Targeted re-run** — generation: specific chapters per question type; enrichment: feed back quarantined record_ids. Design from the book run's evidence
+- [ ] **Enrichment module docstring** — the "Failure handling" section lists behaviour not implemented (retry of the missing-id subset); align it with the flow docstring
+- [ ] **Thematic questions** — `source_reference` becomes `list[str]` (a `mode="before"` validator coerces old single strings so Silver rows of both shapes read the same); update prompts, response handling and readers. Needs theme certification first (§12)
+- [X] Generation failure branches — call-level and record-level quarantine, call entries with `failure_mode`, accounting identity, rejection-rate warning, circuit breaker (Oct 2026)
+- [X] **Question lineage** (ADR-P2-027, Nov 2026) — each question carries `corpus_id` and the certified sha256 of every chapter in its call
 
 ### Verification debt
-- [ ] **pytest for the telemetry models and failure branches** — the three enrichment failure branches (`transport_failure`, `no_candidates`, `response_unparseable`) have never executed against a live failure. Needs a fake response object whose `.text` property *raises* when there are no parts, mirroring the SDK — a fake returning `""` would let the original bug back in without the test noticing. Also: `CallEntry` validators, and the `save_run_completion` accounting against a fabricated calls file (no API calls needed for either).
-- [ ] **Generation failure branches** — a raised call currently `continue`s and records nothing, so its tokens go unaccounted and no quarantine entry exists. Blocked calls are recorded but not labelled with a `failure_mode`, so they don't count toward batch loss. The parallel of commit b47d50b, and the thing worth closing before a book run.
+- [X] pytest for the telemetry models and failure branches — both pipelines' failure branches run offline in `tests/pipelines` with fake responses (Nov 2026). The old-SDK concern (`.text` raising when there are no parts) no longer applies: google-genai returns `None`, and the guard checks it
+- [ ] `save_run_completion` accounting against a fabricated calls file (unit level) — currently covered only through the flow tests
 
 ## 9. Dependencies & Security
  
-### Done (Oct 2026)
+### Done
 - [X] Runtime LLM service migrated to `google-genai` (PR #10); runtime `requirements.txt` switched (`google-genai==2.30.1`, `pydantic==2.14.1`)
 - [X] Dependabot: urllib3 2.8.0, dulwich 1.2.9, tornado 6.5.9, Mako 1.4.2 (#294), hydra-core, apprise 1.11.0 (#298)
+- [X] **Removed `google-generativeai`** (Nov 2026, Closes #1) — offline pipeline migrated, tracer lab API call swapped (ADR-P2-025)
+- [X] datasets removed + orphaned multiprocess / xxhash, fsspec / gcsfs 2026.6.0, google-cloud-storage 3.17.1 (#292, #293)
 ### Open
-- [ ] **Remove `google-generativeai`** — blocked until the offline pipeline (§8) and the tracer lab / research notebooks (§11) are migrated or marked legacy. Its `protobuf<6` cap blocks:
-  - [ ] datasets 5.0.1 (#292), fsspec / gcsfs 2026.6.0 (#293) — risk assessed as low (dev-only; `ReferenceFileSystem` unused; one trusted Hub dataset); tracked in a GitHub issue
-  - [ ] Revisit the `protobuf==5.29.6` pin in runtime `requirements.txt` once dev is on protobuf 6
+- [ ] Revisit the `protobuf==5.29.6` pin in runtime `requirements.txt` (kept at 5.29.6 when the old SDK was removed)
 - [ ] **Next main-based image:** torch 2.13.0 security pin (in main's Dockerfile) and transformers 5.10.0 (main's `requirements.txt`) — not in the current deployed image; verify SBERT parity before shipping
 - [ ] Lockfile for dev and runtime requirements (`.in` + pip-compile / uv) — `pip freeze` captures venv drift; runtime transitive deps are unpinned
+  - `requirements-dev.txt` is a hand-maintained full freeze; range pins (GitPython, mistune, soupsieve) become exact pins then
+- [ ] Dependabot CI side quest — automated per-package update PRs with checks, so updates are review-and-merge
 - [ ] Align Python minor version between dev venv (3.12) and runtime image (3.11)
 - [ ] Orphans in `requirements-dev.txt`: h2, aiohttp-retry, nltk, hf_transfer
 - [ ] Dockerfile: drop obsolete `HF_HUB_ENABLE_HF_TRANSFER=1` from the model-download step; simplify `pip install torch torch==X` to `torch==X`
@@ -179,6 +217,31 @@
 ---
  
 ## 11. Notebooks & Research
-- [ ] **Tracer lab overhaul** (`tracer_nlp_lab_v0.py`) — far behind; update in one batch with the offline refactor, including the google-genai migration. Must be migrated or retired before `google-generativeai` is removed
-- [ ] **Runtime demo notebook** (`00_runtime_evaluation_walkthrough`) — tightly coupled to the lab; delink (warmup + judge → `llm_service`, drop the gRPC cleanup cell) in the same batch
-- [ ] Other research notebooks on the old SDK — update only if needed, judged at the time (tracer demo partly supersedes them); otherwise mark legacy
+- [X] **Tracer lab** (`tracer_nlp_lab_v0.py`) — frozen as the tracer-stage record (ADR-P2-025): tracer-era DTOs vendored, only the API call swapped to google-genai
+- [ ] **Runtime demo notebook** (`00_runtime_evaluation_walkthrough`) — tightly coupled to the lab; delink (warmup + judge → `llm_service`, drop the gRPC cleanup cell) (confirm status)
+- [ ] Other research notebooks on the old SDK — mark legacy (they make no API calls now that the old SDK is removed)
+
+---
+
+## 12. Corpus (ADR-P2-026)
+
+### Done (Nov 2026)
+- [X] Corpus record contract (`corpus_models`), `qualify_corpus` (profile), sampling CLI (`select` / `show` / `promote`), preflight wired into generation; corpus `680db04cf48248ce` certified; ADR-P2-026 + spec accepted
+
+### Open
+- [ ] **stderr for refusals and warnings** across `qualify_corpus`, `sampling select/show/promote` and preflight; tests read messages from `.err`
+- [ ] **`promote --recertify`** — designed (date changes on every promote; reason in the commit message), not built
+- [ ] **Per-book certification** (trigger: adding the next book) — re-certify the full record but only review the new book; needs book-level hash, sampling seed from the book hash, evidence files per book
+- [ ] **Theme certification** (trigger: first thematic run) — record + review for theme files; clearer preflight message for themes
+- [ ] Next sampling round: split the `iqr_outlier` label into `iqr_short` / `iqr_long` (truncation vs merging)
+- [ ] Decide whether the `superseded` status stays
+- [ ] Generation strategy takes paths from the corpus record rather than a separate config
+- [ ] Corpus onboarding checks (later): garbled-text heuristic (e.g. book 7's mis-encoded dashes), chapter heading vs filename cross-check, per-chapter length bounds
+
+---
+
+## 13. Docs
+- [ ] **Architecture diagram** — show the corpus trust boundary (certification + preflight gate before generation) and question lineage at subsystem level
+- [ ] Backfill ADR-P2-020 to P2-024 into the design doc's P2 ADR table
+- [ ] Rationalise ADR statuses against the current Phase 2 state — some may be obsolete
+- [ ] README restructure (with the FastAPI step)
