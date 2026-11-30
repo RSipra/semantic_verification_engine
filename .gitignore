@@ -115,3 +115,6 @@ scratch_test_generation_branches.py
 scratch_sdk_explore.py
 scratchpad_newsdk.py
 test_notebook.ipynb
+
+# Personal working log (kept in the Claude project, not tracked)
+docs/experiments_and_investigations.md
