@@ -1,5 +1,5 @@
 # Claim decomposition of reference answers: decision grid
-*Experiments doc ref: E6 · Status: Gate 0 (decide whether this is needed)*
+*Experiments doc ref: E6 · Status: parked until after the first book run; Gate 0 runs on its output*
 
 The main body is the decision grid: progressive gates, each a cheap test that decides
 whether the next, more expensive one happens. **Appendix A** holds the background (paper
@@ -27,8 +27,8 @@ explained at the start of Appendix A.
 | **4. Implementation** | Pass design, schema, placement, taxonomy | Decomposition of the book run's output; claim-type distribution | Build the pass | n/a |
 
 - **Now:** Gates 0-1 decide whether this is needed; Gates 2+ happen only if they pass.
-- **Book run:** if Gate 0 or 1 stops the work, the book run goes ahead with today's prompts;
-  otherwise "does generation need to change?" is answered at Gates 2-3, before it.
+- **Book run:** goes ahead first, with today's prompts. Nothing the claims need has to come
+  from generation (§ 4), so the gates run on the book run's output.
 - **Small n:** report counts, analyse changed verdicts one by one, time-box each gate.
 
 ## 3. How each gate is tested
@@ -59,6 +59,19 @@ distribution, refine the taxonomy, build the pass.
 > *Course correction:* the first draft grew method-first from the reading (types, roles, an
 > ADR) before asking whether decomposition pays off. It was restructured into gates (value →
 > gain → feasibility → structure → implementation) so the cheapest decisive tests come first.
+
+## 4. Dependencies on generation
+Checked so the book run isn't blocked by a later change to generation.
+
+| Decomposition needs | Comes from | Needs generation to change? |
+|---|---|---|
+| Source text to check claims against (grounding) | The chapters, via question lineage (`corpus_id`, `source_chapter_sha256`) rather than `source_quote` | No |
+| Relations between claims | Inferred by the decomposer from the answer | No |
+| Interrogative word (which role the answer fills) | The question text, deterministically | No |
+| Answer type and length | The answer, deterministically | No |
+
+**Conclusion:** no dependency blocks generation. Decomposition, if the gates pass, is a later
+pass over existing questions, so the plan is parked until the book run.
 
 ---
 

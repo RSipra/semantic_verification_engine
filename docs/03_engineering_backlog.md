@@ -2,10 +2,11 @@
 
 ## Now / Next
 1. Pre-book-run report items: "calls needing attention" list + circuit-breaker stop reason in the receipt (§8)
-2. Claim decomposition (E6): Gate 0, is it worth solving? (§8). The book run waits only if Gates 0-1 pass
-3. First full book run
-4. FastAPI service layer + architecture diagram + README (§3, §13)
-5. Validate main in a container build (§10)
+2. Pipeline orchestrator, full chain only (§8; pending design change #4)
+3. First full book run, through the orchestrator
+4. Claim decomposition (E6): Gate 0, on the book run's data (§8)
+5. FastAPI service layer + architecture diagram + README (§3, §13)
+6. Validate main in a container build (§10)
 ---
 
 ## 1. Testing
@@ -115,10 +116,16 @@
 ### Before the first book run
 - [ ] **"Calls needing attention" list in the report** — generation: question type × chapters + failure cause; enrichment: question type × call id + cause. Lets the user decide which chapters / calls to redo
 - [ ] **Circuit-breaker stop reason in the receipt** — a strategy aborted after `MAX_FAILURES` is currently only visible in the log
-- [ ] **E6 claim decomposition** — decision grid in `notebooks/02_research/09_claim_decomposition/claim_decomposition_plan.md`, at Gate 0 (is it worth solving?). If Gate 0 or 1 stops the work, the book run goes ahead with today's prompts; otherwise Gates 2-3 decide whether generation must change first. Decomposition itself would be a separate pass, so it doesn't block the book run
-- [ ] **Prompt-file validation at load** — required placeholders present, no unknown placeholders, prompt version recorded in the manifest. Lands with the next prompt change (E6, if Gates 2-3 call for one), or before the book run otherwise
+- [ ] **Pipeline orchestrator, full chain** (pending design change #4) — a parent flow running generation → lex → semantic as subflows. Generation-only and enrichment-only modes are added once the full chain works
+  - Its entry point mints the run id once and attaches file logging once; flows receive the run id and no longer mint it
+  - `--trial` on the orchestrator is the integrated run (real API, trial tree); each module's `__main__` becomes a trial-only smoke test
+  - Between passes: continue with whatever survived; skip a pass only when its input is empty, and log why
+  - Tests: happy path through the parent flow; empty generation output → enrichment not called
+- [ ] **E6 claim decomposition** — parked until after the book run. Decision grid in `notebooks/02_research/09_claim_decomp/claim_decomposition_plan.md`; no dependency on generation blocks the book run (plan § 4), so the gates run on the book run's output
 
 ### Open decisions
+- [ ] **Handoff between passes in the orchestrator: in memory or file-first?** Pending design change #1 makes files the default handoff. Passing DTOs in memory is what exists today and is less work, but it would give two handoff paths, and a mismatch between what a pass read and what is on disk would be hard to trace. Reading a lex checkpoint back also needs `retrive_dto_from_jsonl_file` to build more than `DraftQuestion`. Decide when building the orchestrator.
+
 - [ ] **Prompt + strategy versioning — which marker is authoritative.** `prompt_id` is now the version recorded in receipts and stamped on every record (commit c92b617), replacing the prompt filename.
 
   The remaining question is which should be the single source of truth: `prompt_id` or the filename. The safer approach is to make `prompt_id` authoritative and derive the filename from it. That way, a mismatch fails immediately when the code loads, rather than silently changing the version recorded in receipts.
@@ -161,7 +168,8 @@
 - [ ] **Enrichment writes no manifest** — generation does. An enrichment pass's plan is the previous pass's receipt, so there is nothing new for a per-pass manifest to declare; one run-level manifest covering all three passes is the orchestrator's job. `save_run_manifest` would also currently crash on an enrichment strategy — it pops `json_response_schema` by name, and enrichment configs carry `input_dto` / `output_dto`, which are classes and not JSON-serializable.
 - [ ] **`retrive_dto_from_jsonl_file` is only called with a hardcoded path** and builds `DraftQuestion` only, so it reads generation output and cannot reload a later pass's checkpoint. Both block `--resume`.
 - [ ] Rename `retrive_dto_from_jsonl_file` → `retrieve_...` (typo)
-- [ ] **Extract shared pipeline helpers** into a neutral common module (builder, write_quarantine, append_jsonl, check_response_usable, calculate_token_metrics, make_api_call, receipt/report). In the same refactor:
+- [ ] **Extract shared pipeline helpers** into a neutral common module (builder, write_quarantine, append_jsonl, check_response_usable, calculate_token_metrics, make_api_call, receipt/report). After the first book run. In the same refactor:
+  - move the manifest to the orchestrator: one run-level manifest, `save_run_manifest` taking a pre-built plan dict (pending design change #4)
   - add a `record_call_failure` helper for the repeated call-level failure block (quarantine entry + call entry + log), designed from the real branches in both pipelines
   - `create_run_report` crashes if the output folder is not under `PROJECT_ROOT` (tests patch it) — make the path display robust
   - rename `chunk` → `batch` (pending design change #7) and enrichment's `total_processed` / `total_quarantined` → `total_generated`-style names to match generation
@@ -171,6 +179,7 @@
 - [ ] **Record API attempts per call** — retries (SDK 503 retry + Prefect task retries) are invisible in the calls log and receipt. Add `attempts` (Prefect `run_count`) to call entries, `api_attempts` to the receipt. SDK-level attempts are not reported by the SDK
 - [ ] **`llm_pass` on every pipeline log line** — lex and semantic enrichment share one flow, so logs are ambiguous; add it to the LoggerAdapter context + log format
 - [ ] **Targeted re-run** — generation: specific chapters per question type; enrichment: feed back quarantined record_ids. Design from the book run's evidence
+- [ ] **Prompt-file validation at load** — required placeholders present, no unknown placeholders. Deferred to the next prompt change: today's prompts ran in trials, `prepare_prompt` already checks the required placeholders, and the manifest records each strategy's `prompt_id` and file
 - [ ] **Enrichment module docstring** — the "Failure handling" section lists behaviour not implemented (retry of the missing-id subset); align it with the flow docstring
 - [ ] **Thematic questions** — `source_reference` becomes `list[str]` (a `mode="before"` validator coerces old single strings so Silver rows of both shapes read the same); update prompts, response handling and readers. Needs theme certification first (§12)
 - [X] Generation failure branches — call-level and record-level quarantine, call entries with `failure_mode`, accounting identity, rejection-rate warning, circuit breaker (Oct 2026)
