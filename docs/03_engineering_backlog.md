@@ -2,7 +2,7 @@
 
 ## Now / Next
 1. Pre-book-run report items: "calls needing attention" list + circuit-breaker stop reason in the receipt (§8)
-2. E6 claim-decomposition experiment (notebook) + prompt-file validation at load (§8)
+2. Claim decomposition (E6): Gate 0, is it worth solving? (§8). The book run waits only if Gates 0-1 pass
 3. First full book run
 4. FastAPI service layer + architecture diagram + README (§3, §13)
 5. Validate main in a container build (§10)
@@ -106,7 +106,7 @@
 
 ## 7. Deferred / Exploration
 - [ ] Consider streaming evaluation via FastAPI WebSocket
-- Experiments (E1–E6) are tracked separately in `experiments_and_investigations.md`, not here
+- Experiments (E1–E8) are tracked separately in the experiments log (a personal working doc, not tracked in git), not here
 
 ---
 
@@ -115,8 +115,8 @@
 ### Before the first book run
 - [ ] **"Calls needing attention" list in the report** — generation: question type × chapters + failure cause; enrichment: question type × call id + cause. Lets the user decide which chapters / calls to redo
 - [ ] **Circuit-breaker stop reason in the receipt** — a strategy aborted after `MAX_FAILURES` is currently only visible in the log
-- [ ] **E6 claim decomposition** (experiment, notebook) — see experiments doc. Only the generate-as-claims arm changes the generation prompt; a separate decomposition pass would not block the book run
-- [ ] **Prompt-file validation at load** — required placeholders present, no unknown placeholders, prompt version recorded in the manifest. Sequenced with E6 (E6 changes the prompts)
+- [ ] **E6 claim decomposition** — decision grid in `notebooks/02_research/09_claim_decomposition/claim_decomposition_plan.md`, at Gate 0 (is it worth solving?). If Gate 0 or 1 stops the work, the book run goes ahead with today's prompts; otherwise Gates 2-3 decide whether generation must change first. Decomposition itself would be a separate pass, so it doesn't block the book run
+- [ ] **Prompt-file validation at load** — required placeholders present, no unknown placeholders, prompt version recorded in the manifest. Lands with the next prompt change (E6, if Gates 2-3 call for one), or before the book run otherwise
 
 ### Open decisions
 - [ ] **Prompt + strategy versioning — which marker is authoritative.** `prompt_id` is now the version recorded in receipts and stamped on every record (commit c92b617), replacing the prompt filename.
@@ -244,4 +244,4 @@
 - [ ] **Architecture diagram** — show the corpus trust boundary (certification + preflight gate before generation) and question lineage at subsystem level
 - [ ] Backfill ADR-P2-020 to P2-024 into the design doc's P2 ADR table
 - [ ] Rationalise ADR statuses against the current Phase 2 state — some may be obsolete
-- [ ] README restructure (with the FastAPI step)
+- [ ] README restructure (with the FastAPI step) — start from the skills map and landing-page options (project doc `portfolio_skills_map.md`): recruiter-first landing page, skills index, one walk-through followed all the way down
