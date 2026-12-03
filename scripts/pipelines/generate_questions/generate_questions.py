@@ -35,7 +35,7 @@ PIPELINE ARCHITECTURE:
     4. **Response output ETL & Validation:** parses JSON responses, validates safety, 
        calculates granular token costs, and appends to JSONL.
     5. **Reporting:** Generates a Markdown Dashboard Artifact and a final JSON Receipt. 
-    
+
 USAGE:
     **Terminal (CLI):**
     # 1. Standard Full Run: over all chapters of Books 3, 4, 7 
@@ -57,8 +57,8 @@ USAGE:
         receipt, Prefect log file — to `data/trial/`, leaving the real run history
         untouched. Inputs (prompts, source files) are unaffected. The run_id is
         prefixed `test` rather than `run`, so a trial artifact is identifiable even
-        if it lands in the wrong directory. 
-    
+        if it lands in the wrong directory.
+
     **Python (Notebook/Script):** same examples as CLI
     >>> from sscripts.pipelines.generate_questions.generate_questions import generate_questions_pipeline
     >>> from core.constants import Book
@@ -116,8 +116,8 @@ BEST PRACTICES & CONSTRAINTS:
     To generate questions that require connecting dots across multiple books (e.g., 
     "Dobby's Arc"), do not try to cherry-pick chapters via CLI arguments.
     * **Methodology:** Create a "Thematic Book" folder (e.g., `data/06_books/theme_dobby/`)
-        containing text files with standardized naming "{theme_prefix}_{descriptive_text}_{number}.txt"
-        of the relevant excerpts.
+        containing text files with standardized naming 
+        "{theme_prefix}_{descriptive_text}_{number}.txt" of the relevant excerpts.
     * **Context Window:** To allow the model to synthesize information across these excerpts, 
         they must be sent in a **single API call**.
     * **Execution:** Run with a `--batch-size` equal to the number of files 
@@ -164,7 +164,7 @@ from pydantic import BaseModel, ValidationError
 from core.constants import Book, QuestionSource, QuestionType
 from core.models import CorpusId, DraftQuestion, Sha256Hex
 from core.telemetry import FailureMode, GenerationCallEntry, QuarantineEntry
-from scripts.pipelines.generate_questions.prompts.pipeline_config import (GENERATION_STRATEGY, 
+from scripts.pipelines.generate_questions.prompts.pipeline_config import (GENERATION_STRATEGY,
                                                                           GEN_STRATEGY_VERSION,
                                                                           REJECTION_RATE_THRESHOLD)
 from scripts.corpus.preflight import run_preflight
@@ -174,7 +174,7 @@ import notebook_support.notebook_config as nb_cfg
 
 # Main Paths
 PROMPTS_DIR = nb_cfg.PROMPTS_DIR
-OUTPUT_DIR = nb_cfg.GENERATED_QUESTIONS_DIR     # generated question dtos as jsonls 
+OUTPUT_DIR = nb_cfg.GENERATED_QUESTIONS_DIR     # generated question dtos as jsonls
 CONFIG_PATH = nb_cfg.PROJECT_ROOT / 'config.env'
 
 # Reporting Paths (centralized)
@@ -543,7 +543,7 @@ def get_run_scope(chapter_limit: Optional[int], chapter_filter: Optional[List[in
 
 @task
 def save_run_manifest(run_id: str, pipeline_id: str, active_strategy: list,
-                      llm_pass: str, target_books: List[Book], chapters: list, 
+                      llm_pass: str, target_books: List[Book], chapters: list,
                       run_timestamp: str, run_scope: str,
                       manifests_dir: Path, corpus_id: str,
                       chapter_sha256: dict[str, str]) -> None:
@@ -1245,6 +1245,75 @@ def _by_question_type(calls: list[dict], is_generation: bool) -> dict:
             t["generated"] += c.get("records_generated") or 0
     return {k: dict(v) for k, v in by_type.items()}
 
+
+def _call_loss_row(call_entry: dict, is_gen: bool) -> dict | None:
+    """
+    Helper for `save_run_completion`: one row of the "calls needing attention" 
+    table, for a call that lost output.
+
+    Used for troubleshooting and targeted re-runs. The report's totals say how much
+    was lost; this row says where (which call, chapters or chunk) and why, so a
+    failure can be traced and the affected calls re-run. Stored as data, not
+    display text, so a future automated re-run can read it from the receipt.
+
+    Two kinds of loss, checked in this order so they are exclusive:
+      - Call level (`failure_mode` set): nothing came back.
+          cause  = the failure mode
+          lost / out_of = records_sent (enrichment); None (generation, which has
+          no input record count; the model decides how many questions to write).
+          For generation, `location` already names the chapters that got no
+          questions of this type.
+      - Record level (records came back, some were rejected):
+          cause  = `quarantined`, rejected counts by failure mode
+          lost   = total rejected
+          out_of = records returned: records_generated (generation) or
+                   records_sent (enrichment)
+
+    A call that lost nothing returns None.
+    
+    Note: 
+        A successful generation call where one chapter of its batch got no
+        questions loses nothing, so it never appears here. See backlog:
+        per-chapter coverage by question type. 
+
+    Args:
+        call_entry: One call entry from the calls file, as a dict
+            (GenerationCallEntry or EnrichmentCallEntry shape).
+        is_gen: True for the generation pass; picks the location and count fields.
+
+    Returns:
+        A dict with call_id, question_type, location (source_files for
+        generation, chunk_index for enrichment), cause, lost, out_of; or None.
+    """
+    location = call_entry['source_files'] if is_gen else call_entry['chunk_index']
+    # common fields to all records
+    row = {
+        'call_id': call_entry["call_id"],
+        'question_type': call_entry["question_type"],
+        'location': location,
+        }
+
+    # failure is at call level
+    if call_entry["failure_mode"]:
+        row.update({
+            'cause': call_entry["failure_mode"],
+            'lost': None if is_gen else call_entry['records_sent'],
+            'out_of': None if is_gen else call_entry['records_sent'],
+        })
+        return row
+
+    if not call_entry["quarantined"]:
+        return None
+
+    # failure at record-level
+    row.update({
+        'cause': call_entry['quarantined'],
+        'lost': sum(call_entry["quarantined"].values()),
+        'out_of': call_entry['records_generated'] if is_gen else call_entry["records_sent"],
+        })
+    return row
+
+
 # run level summary of calls and records + checking invariant identities.
 @task
 def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: str,
@@ -1273,9 +1342,11 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: st
     Shared by generation and enrichment passes, defined by the `llm_pass` argument
     from the orchestrator. The per-call records live in `calls_file`, appended 
     during the run; this method writes the run-level summary (identity, status,
-    context, totals —> record counts, tokens, and failures by mode) and a 
-    pointer back to the records file. Deriving rather than accepting totals 
-    means the two levels (record files and receipt) cannot disagree.
+    context, totals —> record counts, tokens, and failures by mode), the calls
+    needing attention (one row per call that lost output, for troubleshooting
+    and re-runs; see `_call_loss_row`), and a pointer back to the records file. 
+    Deriving rather than accepting totals means the two levels (record files and
+    receipt) cannot disagree.
     
     Receipts are never migrated, so call entries on disk span code versions:
     fields added after the first format are read with `.get()`, fields present
@@ -1350,6 +1421,10 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: st
     if not accounting["record_accounting_consistent"]:
         logger.warning("Record accounting mismatch (%s): %s", llm_pass, accounting)
 
+    # identify causes for call losses in run for troubleshooting and reruns:
+    rows = (_call_loss_row(c, is_generation) for c in calls)
+    calls_needing_attention = [r for r in rows if r is not None]
+
     # create run reciept         
     completion_data = {
         "pipeline_id": pipeline_id,
@@ -1374,6 +1449,7 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: st
             "calls_failed": sum(failed_calls.values()),
             "all_rejected_calls": sum(1 for c in ok_calls if c.get("all_rejected")),
             "by_question_type": _by_question_type(calls, is_generation),
+            "calls_needing_attention": calls_needing_attention,
             # pass-specific accounting (same keys for both passes; None where a
             # key doesn't apply): records_generated/sent/written/rejected,
             # batch_loss_*, rejection_rate, record_accounting_consistent
@@ -1449,7 +1525,11 @@ def create_run_report(receipt_path: Path, output_root: Path):
     tokens = actuals['tokens']
     run_id = receipt['run_id']
     pipeline_id = receipt['pipeline_id']
-    llm_pass = receipt['llm_pass']    
+    llm_pass = receipt['llm_pass']
+    # .get(): the receipt's fields can change as the pipeline grows. A receipt can drift,
+    # with new fields that older receipts won't have; this field then reads as an empty
+    # list ("No calls lost records.") instead of raising KeyError
+    calls_needing_attention = actuals.get("calls_needing_attention", [])
 
     # 2. Build the Markdown Report
     #    gather metrics for rendering
@@ -1472,7 +1552,8 @@ def create_run_report(receipt_path: Path, output_root: Path):
         ('API calls (total)', actuals['api_calls']),
         ('Calls failed', actuals['calls_failed']),
         ('Questions saved', f"**{actuals['records_written']}**"),
-        ('Input tokens', f"{tokens.get('1_input_template', 0) + tokens.get('2_input_payload', 0):,}"),
+        ('Input tokens', 
+         f"{tokens.get('1_input_template', 0) + tokens.get('2_input_payload', 0):,}"),
         ('↳ of which cached', f"{tokens.get('3_input_cached_actual', 0):,}"),
         ('Output tokens', f"{tokens.get('4_output_candidates', 0):,}"),
         ('Thinking tokens', f"{tokens.get('6_thinking_actual', 0):,}"),
@@ -1506,6 +1587,23 @@ def create_run_report(receipt_path: Path, output_root: Path):
         + [v.get("written", 0), v.get("rejected", 0)]
         for t, v in sorted(actuals["by_question_type"].items())
     ]
+    
+    calls_needing_attention_headers = ['Call', 'Type', "Chapters" if gen else "Chunk",
+                                        'Lost', 'Cause']
+    calls_needing_attention_rows = [
+        [r["call_id"],
+         r["question_type"],
+         # list of files vs chunk index
+         ", ".join(r["location"]) if gen else r["location"],
+         # failed gen call: no count
+         "—" if r["lost"] is None else f"{r['lost']} / {r['out_of']}",  
+         format_counts(r["cause"]) if isinstance(r["cause"], dict) else r["cause"]]
+         for r in calls_needing_attention
+    ]
+    calls_needing_attention_table = (
+        render_markdown_table(calls_needing_attention_headers, calls_needing_attention_rows)
+        if calls_needing_attention_rows else "No calls lost records."
+    )
 
     report = f"""
 # 🧙‍♂️ Harry Potter Trivia: {llm_pass.replace("_", " ").title()} Pass Report
@@ -1535,6 +1633,10 @@ def create_run_report(receipt_path: Path, output_root: Path):
 ## 🗂️ By question type
 
 {render_markdown_table(type_headers, type_rows)}
+
+## 🔎 Calls needing attention
+
+{calls_needing_attention_table}
 
 ## 📂 Output Artifacts
 Questions: `{rel}/` (filenames start with `{run_id}_`)  

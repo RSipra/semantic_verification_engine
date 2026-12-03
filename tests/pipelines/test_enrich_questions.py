@@ -216,6 +216,7 @@ def test_flow_happy_path(enr_env, fake, batch, wrap):
     assert result.actuals["records_sent"] == N
     assert result.actuals["records_written"] == N
     assert result.actuals["record_accounting_consistent"] is True
+    assert result.actuals["calls_needing_attention"] == []
 
 
 def test_flow_one_record_rejected(enr_env, fake, batch):   # (C)
@@ -227,6 +228,10 @@ def test_flow_one_record_rejected(enr_env, fake, batch):   # (C)
     assert result.quarantine[0].failure_mode is FailureMode.DTO_CONSTRUCTION
     assert result.actuals["records_rejected"] == 1
     assert result.calls[0]["quarantined"] == {FailureMode.DTO_CONSTRUCTION.value: 1}
+    [row] = result.actuals["calls_needing_attention"]
+    assert row["location"] == result.calls[0]["chunk_index"]
+    assert (row["cause"], row["lost"], row["out_of"]) == (
+        {FailureMode.DTO_CONSTRUCTION.value: 1}, 1, N)
 
 
 # --- call-level failures: the whole batch is lost ------------------------------------
@@ -282,6 +287,8 @@ def test_flow_call_level_failure(enr_env, fake, batch, label, build, mode, error
     assert result.actuals["batch_loss_count"] == N      # every sent record lost with the call
     assert result.actuals["record_accounting_consistent"] is True
     assert result.calls[0]["failure_mode"] == mode.value
+    [row] = result.actuals["calls_needing_attention"]     # the whole batch, as a count
+    assert (row["cause"], row["lost"], row["out_of"]) == (mode.value, N, N)
 
 
 # =====================================================================================

@@ -218,6 +218,7 @@ def test_flow_happy_path_writes_questions_with_lineage(gen_env, fake):
     assert result.actuals["failed_calls"] == {}
     assert result.actuals["records_written"] == 2
     assert result.actuals["record_accounting_consistent"] is True
+    assert result.actuals["calls_needing_attention"] == []     # nothing lost, no rows
     assert result.quarantine == []
     assert len(result.questions) == 2
     expected = {"prisoner_of_azkaban_chapter_01.txt": SHA,
@@ -261,6 +262,10 @@ def test_flow_call_level_failure(gen_env, fake, label, build, mode, has_tokens, 
     assert entry["record_ids"] is None                 # failed before any DTO existed
     assert (entry["raw_record"] is not None) is has_raw
     assert result.questions == []
+    # one attention row: the call's chapters, no record count (generation has no input set)
+    assert result.actuals["calls_needing_attention"] == [{
+        "call_id": call["call_id"], "question_type": call["question_type"],
+        "location": call["source_files"], "cause": mode.value, "lost": None, "out_of": None}]
 
 
 # --- record-level failures (records came back, some failed DTO validation) -----------
@@ -275,6 +280,9 @@ def test_flow_all_records_rejected(gen_env, fake):
     assert len(result.quarantine) == 1
     assert result.quarantine[0]["record_ids"]          # record-level: the record's syn_id
     assert result.quarantine[0]["raw_record"]
+    [row] = result.actuals["calls_needing_attention"]
+    assert (row["cause"], row["lost"], row["out_of"]) == (
+        {FailureMode.DTO_CONSTRUCTION.value: 1}, 1, 1)
 
 
 @pytest.mark.parametrize("records, expect_warning", [
@@ -296,6 +304,10 @@ def test_flow_partial_rejection(gen_env, fake, records, expect_warning):
     assert call["quarantined"] == {FailureMode.DTO_CONSTRUCTION.value: n_bad}
     assert len(result.quarantine) == n_bad
     assert ("high rejection rate" in result.log_text) is expect_warning
+    # listed whatever the rate: the attention list applies no threshold
+    [row] = result.actuals["calls_needing_attention"]
+    assert (row["cause"], row["lost"], row["out_of"]) == (
+        {FailureMode.DTO_CONSTRUCTION.value: n_bad}, n_bad, len(records))
 
 
 # --- circuit breaker -------------------------------------------------------------------
@@ -304,4 +316,5 @@ def test_flow_circuit_breaker_stops_after_max_failures(gen_env):
     result = gen_env.run(raise_transport, chapters=6, batch_size=1)
     assert len(result.calls) == gen.MAX_FAILURES
     assert result.actuals["failed_calls"] == {FailureMode.TRANSPORT.value: gen.MAX_FAILURES}
+    assert len(result.actuals["calls_needing_attention"]) == gen.MAX_FAILURES
     

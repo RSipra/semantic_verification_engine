@@ -270,3 +270,63 @@ def test_write_quarantine_appends_one_line_per_entry(tmp_path, plain_logger):
 def test_write_quarantine_empty_list_writes_nothing(tmp_path, plain_logger):
     gen.write_quarantine([], "test_run", "generation", tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+# =====================================================================================
+# _call_loss_row: one row of the "calls needing attention" table
+# =====================================================================================
+# Call entries as save_run_completion reads them back: plain dicts, only the keys the
+# helper uses. Generation entries have no records_sent (the model decides the yield).
+DTO = FailureMode.DTO_CONSTRUCTION.value
+FILES = ["book_chapter_01.txt", "book_chapter_02.txt"]
+
+
+def gen_call(failure_mode=None, generated=None, quarantined=None):
+    return {"call_id": "c1", "question_type": "EX", "source_files": FILES,
+            "failure_mode": failure_mode, "records_generated": generated,
+            "quarantined": quarantined}
+
+
+def enr_call(failure_mode=None, sent=5, written=5, quarantined=None):
+    return {"call_id": "c1", "question_type": "EX", "chunk_index": 3,
+            "failure_mode": failure_mode, "records_sent": sent,
+            "records_written": written, "quarantined": quarantined}
+
+
+LOSS_ROWS = [
+    # (id, call entry, is_gen, expected (location, cause, lost, out_of) or None)
+    ("gen: failed call", gen_call(FailureMode.TRANSPORT.value), True,
+     (FILES, FailureMode.TRANSPORT.value, None, None)),       # no count: chapters say it
+    ("gen: nothing rejected", gen_call(generated=4, quarantined={}), True, None),
+    ("gen: some rejected", gen_call(generated=10, quarantined={DTO: 3}), True,
+     (FILES, {DTO: 3}, 3, 10)),
+    ("gen: all rejected", gen_call(generated=4, quarantined={DTO: 4}), True,
+     (FILES, {DTO: 4}, 4, 4)),
+    ("enr: failed call", enr_call(FailureMode.ID_MISMATCH.value, written=0), False,
+     (3, FailureMode.ID_MISMATCH.value, 5, 5)),               # the whole batch
+    ("enr: nothing lost", enr_call(quarantined={}), False, None),
+    ("enr: some rejected", enr_call(written=4, quarantined={DTO: 1}), False,
+     (3, {DTO: 1}, 1, 5)),
+    ("enr: all rejected", enr_call(written=0, quarantined={DTO: 5}), False,
+     (3, {DTO: 5}, 5, 5)),
+]
+
+
+@pytest.mark.parametrize("label, call, is_gen, expected", LOSS_ROWS,
+                         ids=[c[0] for c in LOSS_ROWS])
+def test_call_loss_row(label, call, is_gen, expected):
+    row = gen._call_loss_row(call, is_gen)  # pylint: disable=protected-access
+    if expected is None:
+        assert row is None, label
+        return
+    location, cause, lost, out_of = expected
+    assert row == {"call_id": "c1", "question_type": "EX", "location": location,
+                   "cause": cause, "lost": lost, "out_of": out_of}, label
+
+
+def test_call_loss_row_failed_call_takes_precedence_over_quarantined():
+    # a failed call carries quarantined=None; the call-level branch must run first,
+    # or the worst loss would read as "nothing rejected" and drop out of the table
+    row = gen._call_loss_row(gen_call(FailureMode.EMPTY_RESULT.value, generated=0),  # pylint: disable=protected-access
+                             True)
+    assert row is not None
+    assert row["cause"] == FailureMode.EMPTY_RESULT.value
