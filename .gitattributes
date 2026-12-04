@@ -1,0 +1,7 @@
+* text=auto
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.parquet binary
+*.pt binary
+*.ipynb linguist-detectable=false
+uv.lock linguist-generated
