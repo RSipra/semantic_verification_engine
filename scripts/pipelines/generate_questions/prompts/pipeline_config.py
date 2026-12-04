@@ -34,8 +34,11 @@ from notebook_support.schemas import StandardQuestion, MCQuestion
 GEN_STRATEGY_VERSION = "generation_strategy_v1.0"
 MODEL = "gemini-3.1-flash-lite"
 
+## General pipeline constants
 # threshold to issue warning based on rejected (quarantined) : generation ratio
 REJECTION_RATE_THRESHOLD = 0.7
+# Generation Pipeline settings (circuit breaker limit - how many failed runs before aborting pipeline)
+MAX_FAILURES = 5
 
 GENERATION_STRATEGY =[
     {

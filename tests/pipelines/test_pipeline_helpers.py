@@ -14,6 +14,7 @@ from types import SimpleNamespace as NS
 from typing import cast
 
 import pytest
+from pydantic import ValidationError
 from google import genai
 
 import scripts.pipelines.generate_questions.generate_questions as gen
@@ -330,3 +331,69 @@ def test_call_loss_row_failed_call_takes_precedence_over_quarantined():
                              True)
     assert row is not None
     assert row["cause"] == FailureMode.EMPTY_RESULT.value
+
+
+# =====================================================================================
+# _strategy_stop_row: the receipt entry for a question type the circuit breaker stopped
+# =====================================================================================
+TRANSPORT = FailureMode.TRANSPORT.value
+UNPARSEABLE = FailureMode.UNPARSEABLE.value
+STOPPED = ["book_chapter_09.txt", "book_chapter_10.txt"]
+
+
+def call(qtype, failure_mode=None, all_rejected=None):
+    """A call entry dict with only the keys the helper reads."""
+    return {"question_type": qtype, "failure_mode": failure_mode, "all_rejected": all_rejected}
+
+
+def ok(qtype):
+    return call(qtype, all_rejected=False)
+
+
+def failed(qtype, mode=TRANSPORT):
+    return call(qtype, failure_mode=mode)
+
+
+def rejected(qtype):
+    return call(qtype, all_rejected=True)
+
+
+def stop_row(calls, qtype="EX"):
+    return gen._strategy_stop_row(qtype, STOPPED, calls)  # pylint: disable=protected-access
+
+
+def test_strategy_stop_row_systematic_streak():
+    calls = [ok("EX")] + [failed("EX")] * gen.MAX_FAILURES
+    stop = stop_row(calls)
+    assert stop.chapters_not_attempted == STOPPED
+    assert stop.failure_streak == {TRANSPORT: gen.MAX_FAILURES}
+    assert stop.max_failures == gen.MAX_FAILURES
+
+
+def test_strategy_stop_row_mixed_streak_labels_all_rejected():
+    # an all-rejected call succeeded (no failure_mode) but saved nothing: its own label
+    streak = [failed("EX"), failed("EX", UNPARSEABLE), rejected("EX"),
+              failed("EX"), failed("EX", UNPARSEABLE)]
+    assert len(streak) == gen.MAX_FAILURES, "scenario assumes the default limit"
+    stop = stop_row([ok("EX")] + streak)
+    assert stop.failure_streak == {TRANSPORT: 2, UNPARSEABLE: 2, "all_rejected": 1}
+
+
+def test_strategy_stop_row_ignores_later_calls_of_other_types():
+    # EX stops, then MCQ runs and appends after it: the file's last calls are MCQ's,
+    # so the streak must be taken from EX's calls only
+    calls = ([failed("EX")] * gen.MAX_FAILURES
+             + [ok("MCQ"), failed("MCQ", UNPARSEABLE), ok("MCQ")])
+    stop = stop_row(calls)
+    assert stop.failure_streak == {TRANSPORT: gen.MAX_FAILURES}
+
+
+def test_strategy_stop_row_too_short_streak_rejected_by_model():
+    # fewer calls than the limit cannot be a real stop; the model's check catches it
+    with pytest.raises(ValidationError):
+        stop_row([failed("EX")] * (gen.MAX_FAILURES - 1))
+
+
+def test_chapters_cell():
+    assert gen._chapters_cell(["c1.txt"]) == "1 (c1.txt)"  # pylint: disable=protected-access
+    assert gen._chapters_cell(["c1.txt", "c2.txt", "c3.txt"]) == "3 (c1.txt … c3.txt)"  # pylint: disable=protected-access

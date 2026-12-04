@@ -12,7 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from core.constants import QuestionType
-from core.telemetry import EnrichmentCallEntry, FailureMode
+from core.telemetry import EnrichmentCallEntry, FailureMode, StrategyStop
 
 CTX = {
     "call_id": "MCQ_batch0",
@@ -54,3 +54,30 @@ def test_entry_serialises_enums_to_values():
     assert dumped["failure_mode"] == FailureMode.TRANSPORT.value
     assert dumped["question_type"] == QuestionType.MCQ.value
     
+
+# =====================================================================================
+# StrategyStop: one question type stopped by the circuit breaker
+# =====================================================================================
+def stop(**overrides):
+    fields = {"chapters_not_attempted": ["book_chapter_09.txt"],
+              "failure_streak": {FailureMode.TRANSPORT.value: 3, "all_rejected": 2},
+              "max_failures": 5}
+    return StrategyStop(**(fields | overrides))
+
+
+def test_strategy_stop_valid():
+    assert stop().failure_streak == {FailureMode.TRANSPORT.value: 3, "all_rejected": 2}
+
+
+@pytest.mark.parametrize("overrides", [
+    {"failure_streak": {FailureMode.TRANSPORT.value: 4}},     # sums to 4, limit 5
+    {"failure_streak": {FailureMode.TRANSPORT.value: 6}},     # sums to 6, limit 5
+    {"chapters_not_attempted": []},                           # a stop always skips a batch
+    {"failure_streak": {}},                                   # a stop always has a streak
+    {"max_failures": 0},
+    {"unexpected": 1},                                        # extra='forbid'
+], ids=["streak short of limit", "streak over limit", "no chapters", "empty streak",
+        "zero limit", "extra field"])
+def test_strategy_stop_rejected(overrides):
+    with pytest.raises(ValidationError):
+        stop(**overrides)

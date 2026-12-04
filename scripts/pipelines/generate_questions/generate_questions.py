@@ -99,7 +99,9 @@ Three levels, from "stop everything" to "keep going and record it":
        REJECTION_RATE_THRESHOLD logs a warning.
 
     Circuit breaker: MAX_FAILURES consecutive failed calls (level 2, or a call where
-    every record was rejected) abort the current strategy; other strategies still run.
+    every record was rejected) stop the current strategy; other strategies still run.
+    The stop is recorded in the receipt's strategy_stops, with the chapters never attempted,
+    and the pass status becomes PARTIAL.
     Accounting: per call, generated = written + rejected is checked; the receipt's saved
     totals are cross-checked against the flow's runtime totals at closeout.   
   
@@ -163,10 +165,11 @@ from pydantic import BaseModel, ValidationError
 # Using the "Src Layout" (pip install -e .)
 from core.constants import Book, QuestionSource, QuestionType
 from core.models import CorpusId, DraftQuestion, Sha256Hex
-from core.telemetry import FailureMode, GenerationCallEntry, QuarantineEntry
+from core.telemetry import FailureMode, GenerationCallEntry, QuarantineEntry, StrategyStop
 from scripts.pipelines.generate_questions.prompts.pipeline_config import (GENERATION_STRATEGY,
                                                                           GEN_STRATEGY_VERSION,
-                                                                          REJECTION_RATE_THRESHOLD)
+                                                                          REJECTION_RATE_THRESHOLD,
+                                                                          MAX_FAILURES)
 from scripts.corpus.preflight import run_preflight
 import notebook_support.notebook_config as nb_cfg
 
@@ -196,10 +199,8 @@ CALLS    = "calls.jsonl"
 RECEIPT  = "receipt.json"
 QUARANTINE = "quarantine.jsonl"
 
-LLM_PASS_GEN = 'generation'    
+LLM_PASS_GEN = 'generation'
 
-# Pipeline settings (circuit breaker limit - how many failed runs before aborting pipeline)
-MAX_FAILURES = 5
 
 # Override http request options (prevent rpd saturation)
 # SDK 500 retry policy: same as SDK default but with 30s budget instead of 600s
@@ -319,7 +320,7 @@ def build_quarantine_entry(run_id: str,
         record = raw_record[:RAW_RESPONSE_EDGE_CHAR_CAP] + "\n...[truncated]...\n" + raw_record[-RAW_RESPONSE_EDGE_CHAR_CAP:]
         raw_record_truncated = True
     #  dict or short str
-    else: #  
+    else: # write record  
         record = raw_record
         raw_record_truncated = False   
     
@@ -1314,15 +1315,62 @@ def _call_loss_row(call_entry: dict, is_gen: bool) -> dict | None:
     return row
 
 
+# question_type is str, not QuestionType: call entries are read back from JSON as
+# plain strings, and the flow's keys come from config['file_prefix']
+def _strategy_stop_row(question_type: str,
+                       chapters_not_attempted: list[str],
+                       calls: list[dict]) -> StrategyStop:
+    """
+    Helper for `save_run_completion`: the receipt entry for one question type the
+    circuit breaker stopped.
+
+    Used for troubleshooting and re-runs. The calls needing attention show the
+    failed calls; this shows what never ran, and whether the failures were one
+    systematic cause (e.g. 5 x transport_failure from an exhausted quota) or a mix
+    (pointing at the prompt or model for this type).
+
+    The flow supplies the chapters it never attempted (only the flow knows it
+    stopped). The streak is derived from the calls file: after the breaker trips,
+    that type makes no more calls, so its last MAX_FAILURES call entries are the
+    streak. Each is labelled by cause: its failure_mode, or "all_rejected" for a
+    call that succeeded but kept no records. `StrategyStop` checks the counts sum
+    to MAX_FAILURES.
+
+    Args:
+        question_type: The stopped question type (call entry `question_type`).
+        chapters_not_attempted: Chapter file names the flow never sent for it.
+        calls: All call entries of the pass, in file (call) order, as dicts.
+
+    Returns:
+        StrategyStop with the chapters not attempted, the streak's causes, and
+        the limit in force.
+    """
+    type_calls = [c for c in calls if c["question_type"] == question_type]
+    streak = type_calls[-MAX_FAILURES:]
+    # every call in the streak saved nothing (the breaker only trips on an unbroken
+    # run of such calls), so it either failed or was all-rejected
+    streak_causes = Counter(
+        c["failure_mode"] if c["failure_mode"] else "all_rejected"
+        for c in streak
+    )
+    return StrategyStop(
+        chapters_not_attempted=chapters_not_attempted,
+        failure_streak=dict(streak_causes),
+        max_failures=MAX_FAILURES
+    )
+
+
 # run level summary of calls and records + checking invariant identities.
 @task
 def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: str,
-                        calls_file: Path, runs_dir:Path) -> Path:
+                        calls_file: Path, runs_dir:Path,
+                        strategy_stopped_chapters: dict[str, list[str]]| None = None
+                        ) -> Path:
     """
     Write the run receipt (SOT for LLM pass completion within run). 
     A JSON record of one completed LLM pass — generation / enrichment 
     strategy (what ran and under what settings), token counts (cost 
-    approximation), and status (success or failure).
+    approximation), and status (success, partial, or failure).
 
     Full run-level traceability / reproducibility: 
     - run_manifest (what was planned, written before execution)
@@ -1344,9 +1392,10 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: st
     during the run; this method writes the run-level summary (identity, status,
     context, totals —> record counts, tokens, and failures by mode), the calls
     needing attention (one row per call that lost output, for troubleshooting
-    and re-runs; see `_call_loss_row`), and a pointer back to the records file. 
-    Deriving rather than accepting totals means the two levels (record files and
-    receipt) cannot disagree.
+    and re-runs; see `_call_loss_row`), strategy stops (causes and unattempted
+    chapters for a given question type where the circuit breaker stopped the
+    question type), and a pointer back to the records file. Deriving rather than
+    accepting totals means the two levels (record files and receipt) cannot disagree.
     
     Receipts are never migrated, so call entries on disk span code versions:
     fields added after the first format are read with `.get()`, fields present
@@ -1381,9 +1430,13 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: st
         pipeline_id: Versioned identifier for the pipeline code that ran.
         run_id: Run identifier.
         llm_pass: e.g. "generation", "lex_enrichment", "semantic_enrichment".
-        status: "SUCCESS" or "FAILED".
+        status: "SUCCESS", "PARTIAL", or "FAILED".
         calls_file: Path to the file containing API call records.
         runs_dir: Path to the where the run receipts are to be stored.
+        strategy_stopped_chapters: question type → chapter names never attempted
+            (generation only; None for passes without a circuit breaker) because
+            of pipeline circuit breaker. generation only; question type → chapter
+            names not attempted; None for passes without a circuit breaker 
     Returns:
         file_path for run receipt         
     """
@@ -1425,6 +1478,12 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: st
     rows = (_call_loss_row(c, is_generation) for c in calls)
     calls_needing_attention = [r for r in rows if r is not None]
 
+    # create the strategy stop dto in case of strategy circuit breaker
+    # for gen pipeline
+    stop_details = (None if strategy_stopped_chapters is None
+                else {qtype: _strategy_stop_row(qtype, chapters, calls).model_dump()
+                      for qtype, chapters in strategy_stopped_chapters.items()})
+
     # create run reciept         
     completion_data = {
         "pipeline_id": pipeline_id,
@@ -1454,6 +1513,8 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: st
             # key doesn't apply): records_generated/sent/written/rejected,
             # batch_loss_*, rejection_rate, record_accounting_consistent
             **accounting,
+            # per stopped question type: chapters not attempted + failure streak
+            "strategy_stops": stop_details,
         },
     }
 
@@ -1493,6 +1554,12 @@ def format_counts(counts: dict | None) -> str:
     """Format a count dict as 'key: n, key: n' for the report; 'none' if empty or None."""
     return ", ".join(f"{k}: {v}" for k, v in counts.items()) if counts else "none"
 
+def _chapters_cell(chapters: list[str]) -> str:
+    """Count plus first and last chapter, e.g. '12 (chapter_11.txt … chapter_22.txt)'."""
+    if len(chapters) == 1:
+        return f"1 ({chapters[0]})"
+    return f"{len(chapters)} ({chapters[0]} … {chapters[-1]})"
+
 # generate a completion report
 @task
 def create_run_report(receipt_path: Path, output_root: Path):
@@ -1530,6 +1597,7 @@ def create_run_report(receipt_path: Path, output_root: Path):
     # with new fields that older receipts won't have; this field then reads as an empty
     # list ("No calls lost records.") instead of raising KeyError
     calls_needing_attention = actuals.get("calls_needing_attention", [])
+    strategy_stops = actuals.get("strategy_stops")
 
     # 2. Build the Markdown Report
     #    gather metrics for rendering
@@ -1587,7 +1655,7 @@ def create_run_report(receipt_path: Path, output_root: Path):
         + [v.get("written", 0), v.get("rejected", 0)]
         for t, v in sorted(actuals["by_question_type"].items())
     ]
-    
+
     calls_needing_attention_headers = ['Call', 'Type', "Chapters" if gen else "Chunk",
                                         'Lost', 'Cause']
     calls_needing_attention_rows = [
@@ -1604,6 +1672,26 @@ def create_run_report(receipt_path: Path, output_root: Path):
         render_markdown_table(calls_needing_attention_headers, calls_needing_attention_rows)
         if calls_needing_attention_rows else "No calls lost records."
     )
+
+    # generation pipeline strategy stops
+    # (circuit breaker: after MAX_FAILURES x consecutive unsucessful calls)
+    stops_headers = ["Type", "Chapters not attempted", "Failure streak", "Limit"]
+
+    # enrichment: no circuit breaker
+    if strategy_stops is None:
+        strategy_stops_table = "Not applicable: this pass has no circuit breaker."
+    # generation: breaker never tripped
+    elif not strategy_stops:
+        strategy_stops_table = "No question types stopped early."
+    # generation: one row per stopped type
+    else:
+        stops_rows = [
+            [qtype,
+             _chapters_cell(stop["chapters_not_attempted"]),
+             format_counts(stop["failure_streak"])]
+            for qtype, stop in sorted(strategy_stops.items())
+            ]
+        strategy_stops_table = render_markdown_table(stops_headers, stops_rows)
 
     report = f"""
 # 🧙‍♂️ Harry Potter Trivia: {llm_pass.replace("_", " ").title()} Pass Report
@@ -1637,6 +1725,10 @@ def create_run_report(receipt_path: Path, output_root: Path):
 ## 🔎 Calls needing attention
 
 {calls_needing_attention_table}
+
+## 🛑 Generation pipeline strategy stops
+
+{strategy_stops_table}
 
 ## 📂 Output Artifacts
 Questions: `{rel}/` (filenames start with `{run_id}_`)  
@@ -1792,6 +1884,8 @@ def generate_questions_pipeline(target_books: List[Book],
     total_rejected = 0   # records quarantined, across batches
     # all_quarantined gathers entries across batches: one per failure *event*, not per record.
     all_quarantined = []
+    #  question type → chapter names never attempted, for strategies the breaker stopped
+    strategy_stops = {}
 
     ## B. GENERATION STRATEGY LOOP (STRATEGY LEVEL):
     #  B.1: Loop through the selected question types from active strategy:
@@ -1819,7 +1913,8 @@ def generate_questions_pipeline(target_books: List[Book],
         ## C. CHAPTER LOOP (CALL LEVEL)
         #     call = one API call over a chapter-chunk.
         #     Loop through batch_size number of chapters per loop (default = 2)
-        for i, chapter_batch in enumerate(chunk_list(chapter_file_paths, batch_size)):
+        batches = list(chunk_list(chapter_file_paths, batch_size))
+        for i, chapter_batch in enumerate(batches):
             
             # Lineage (ADR-P2-027): certified sha256 of each chapter in this call's batch.
             # [] lookup on purpose: preflight hashed the same chapter_file_paths, so a
@@ -1843,8 +1938,10 @@ def generate_questions_pipeline(target_books: List[Book],
             #   (i) the API call raises, or (ii) unusable, unparsable, or empty response
             # Note: Malformed-but-present answers are validation pipeline scope not this breaker's
             if consecutive_failures >= MAX_FAILURES:
-                logger.error("🚨 Aborting %s due to %s consecutive failures.",
+                logger.error("🚨 Stopping %s due to %s consecutive failures.",
                              task_name, MAX_FAILURES)
+                # gather list of chapters that were not attempted because of stop for reporting
+                strategy_stops[question_type] = [p.name for batch in batches[i:] for p in batch]
                 break
 
             # C.2: Initialize at call level
@@ -2076,8 +2173,14 @@ def generate_questions_pipeline(target_books: List[Book],
             all_draft_questions.extend(draft_questions)
 
     ## D: WRAP-UP
-    # D.1: run outcome for the receipt
-    status = "SUCCESS" if total_questions > 0 else "FAILED"
+    # D.1: pass outcome for the receipt. Order matters: a pass can have a stopped
+    # strategy AND no questions saved; that is FAILED, so check it first
+    if total_questions == 0:
+        status = "FAILED"
+    elif strategy_stops:
+        status = "PARTIAL"
+    else:
+        status = "SUCCESS"
 
     # D.2: summary report for Prefect UI / terminal
     # save actual metrics of run for traceability (run "reciept")
@@ -2086,7 +2189,8 @@ def generate_questions_pipeline(target_books: List[Book],
                                        LLM_PASS_GEN,
                                        status,
                                        calls_file,
-                                       runs_dir)
+                                       runs_dir,
+                                       strategy_stopped_chapters=strategy_stops)
     # created from file (saved content)
     create_run_report(receipt_path, output_dir)
 

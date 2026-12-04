@@ -135,8 +135,8 @@ class _NoSleepTime:
 def gen_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-argument
     """
     Everything the flow needs, offline, in tmp_path. Returns a namespace with:
-      run(fake_call, chapters, batch_size) -> NS(run_id, actuals, calls, quarantine,
-                                                 questions, manifest, log_text)
+      run(fake_call, chapters, batch_size, tasks) -> NS(run_id, status, actuals, calls,
+                                                 quarantine, questions, manifest, log_text)
     """
     # invented chapter files (named like the real corpus so get_chapters selects them)
     books = tmp_path / "books"
@@ -168,10 +168,10 @@ def gen_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-a
             return []
         return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
 
-    def run(fake_call, chapters=1, batch_size=2):
+    def run(fake_call, chapters=1, batch_size=2, tasks=("FR_Generation",)):
         monkeypatch.setattr(gen, "make_api_call", fake_call)
         receipt_path, _ = gen.generate_questions_pipeline(
-            target_books=[Book.BOOK_3], tasks_to_run=["FR_Generation"],
+            target_books=[Book.BOOK_3], tasks_to_run=list(tasks),
             chapter_limit=chapters, batch_size=batch_size,
             runs_dir=dirs["runs"], output_dir=dirs["output"],
             manifests_dir=dirs["manifests"], logs_dir=dirs["logs"])
@@ -181,6 +181,7 @@ def gen_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-a
         manifest_path = dirs["manifests"] / f"{run_id}_generation_manifest.json"
         return NS(
             run_id=run_id,
+            status=receipt["status"],
             actuals=receipt["actuals"],
             calls=read_jsonl(dirs["runs"] / receipt["calls_file"]),
             quarantine=read_jsonl(dirs["runs"] / f"{run_id}_generation_quarantine.jsonl"),
@@ -219,6 +220,8 @@ def test_flow_happy_path_writes_questions_with_lineage(gen_env, fake):
     assert result.actuals["records_written"] == 2
     assert result.actuals["record_accounting_consistent"] is True
     assert result.actuals["calls_needing_attention"] == []     # nothing lost, no rows
+    assert result.status == "SUCCESS"
+    assert result.actuals["strategy_stops"] == {}               # breaker exists, never tripped
     assert result.quarantine == []
     assert len(result.questions) == 2
     expected = {"prisoner_of_azkaban_chapter_01.txt": SHA,
@@ -317,4 +320,41 @@ def test_flow_circuit_breaker_stops_after_max_failures(gen_env):
     assert len(result.calls) == gen.MAX_FAILURES
     assert result.actuals["failed_calls"] == {FailureMode.TRANSPORT.value: gen.MAX_FAILURES}
     assert len(result.actuals["calls_needing_attention"]) == gen.MAX_FAILURES
+    # the stop is recorded: the 6th chapter was never sent; the streak is all transport
+    assert result.actuals["strategy_stops"] == {"FR": {
+        "chapters_not_attempted": ["prisoner_of_azkaban_chapter_06.txt"],
+        "failure_streak": {FailureMode.TRANSPORT.value: gen.MAX_FAILURES},
+        "max_failures": gen.MAX_FAILURES}}
+    assert result.status == "FAILED"          # stopped AND nothing saved: FAILED wins
+
+
+def test_flow_breaker_not_tripped_when_last_batch_fails(gen_env):
+    # exactly MAX_FAILURES chapters, all fail: the 5th failure is on the last batch, so
+    # there is no next iteration for the breaker to stop; nothing was skipped
+    result = gen_env.run(raise_transport, chapters=gen.MAX_FAILURES, batch_size=1)
+    assert len(result.calls) == gen.MAX_FAILURES
+    assert result.actuals["strategy_stops"] == {}
+    assert result.status == "FAILED"
+
+
+def test_flow_partial_when_one_type_stops_and_another_saves(gen_env, fake):
+    # EX runs first (config order) and every call fails -> EX stops before chapter 6;
+    # FR then runs and saves questions -> the pass is PARTIAL
+    good = fake.text_response(json.dumps([make_question(1)]))
+    count = {"n": 0}
+
+    def first_calls_fail(*a, **k):
+        count["n"] += 1
+        if count["n"] <= gen.MAX_FAILURES:
+            raise RuntimeError("simulated transport failure")
+        return good
+
+    result = gen_env.run(first_calls_fail, chapters=6, batch_size=1,
+                         tasks=("EX_Generation", "FR_Generation"))
+    assert result.status == "PARTIAL"
+    stops = result.actuals["strategy_stops"]
+    assert list(stops) == ["EX"]                       # FR completed, so it is not listed
+    assert stops["EX"]["chapters_not_attempted"] == ["prisoner_of_azkaban_chapter_06.txt"]
+    assert stops["EX"]["failure_streak"] == {FailureMode.TRANSPORT.value: gen.MAX_FAILURES}
+    assert result.actuals["records_written"] == 6      # FR: one question per chapter
     

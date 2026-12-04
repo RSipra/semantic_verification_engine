@@ -217,6 +217,7 @@ def test_flow_happy_path(enr_env, fake, batch, wrap):
     assert result.actuals["records_written"] == N
     assert result.actuals["record_accounting_consistent"] is True
     assert result.actuals["calls_needing_attention"] == []
+    assert result.actuals["strategy_stops"] is None    # no circuit breaker in enrichment
 
 
 def test_flow_one_record_rejected(enr_env, fake, batch):   # (C)

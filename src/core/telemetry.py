@@ -14,7 +14,7 @@ consolidated into a common service.
 
 """
 from enum import Enum
-from pydantic import BaseModel, model_validator, ConfigDict
+from pydantic import BaseModel, model_validator, ConfigDict, Field
 from core.constants import QuestionType
 
 # Enum for the offline generation + enrichment pipeline failure modes
@@ -139,3 +139,49 @@ class QuarantineEntry(BaseModel):
     record_ids: list[str] | None = None 
     # if record was truncated when appending to entry
     raw_record_truncated: bool | None = None
+
+
+## RUN RECEIPT
+
+class StrategyStop(BaseModel):
+    """
+    One question type stopped early by the generation circuit breaker.
+
+    The breaker stops a question type (strategy) after `max_failures` consecutive
+    calls that saved nothing; the pass then carries on with the next type. Calls
+    that were never made leave no call entries, so this record is the only place
+    the gap appears.
+
+    Built by `_strategy_stop_row` (generation pipeline) when writing the run receipt:
+    the flow supplies the chapters it never attempted; the streak is derived from
+    the type's last `max_failures` call entries. Stored in the receipt's
+    `strategy_stops`, keyed by question type, and read by the run report (and later
+    a targeted re-run).
+    """
+    model_config = ConfigDict(extra='forbid')
+
+    chapters_not_attempted: list[str] = Field(
+        min_length=1, 
+        description="Chapter file names this question type never sent. At least one: "
+                    "the breaker checks before a batch is sent, so that batch is unsent.")
+    failure_streak: dict[str, int] = Field(
+        min_length=1,
+        description="Cause -> number of calls in the streak. Keys are FailureMode values "
+                    "or 'all_rejected' (a call that succeeded but kept no records, which "
+                    "is not a failure mode), hence str rather than FailureMode.")
+    max_failures: int = Field(
+        ge=1,
+        description="The circuit-breaker limit in force for this run, recorded so the "
+                    "receipt stays readable if the limit changes later.")
+
+    @model_validator(mode ='after')
+    def check_failure_streak_len(self):
+        """
+        The streak is exactly the calls that tripped the breaker, so its counts must
+        add up to the limit. A mismatch means the streak was built from the wrong calls.
+        """
+        total = sum(self.failure_streak.values())  # pylint: disable=no-member
+        if total != self.max_failures:
+            raise ValueError(
+                f"failure streak counts sum to {total}, expected max_failures={self.max_failures}")
+        return self
