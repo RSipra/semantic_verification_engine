@@ -1609,8 +1609,10 @@ def create_run_report(receipt_path: Path, output_root: Path):
         ('Strategies run', ", ".join(actuals['strategies_run']) ),
         ('Models Active', ", ".join(actuals['models_used']) ),
     ]
-    #    drop chapters if it doesn't apply to this pass (enrichment has no chapters)
-    if actuals["chapters_processed"]:
+    #   chapters apply to generation only; shown as n/a for other passes
+    if actuals["chapters_processed"] is None:
+        global_metrics.append(("Chapters Processed", "n/a (no chapters in this pass)"))
+    else:
         global_metrics.append(("Chapters Processed", actuals["chapters_processed"]))
 
     gen = actuals.get("records_generated") is not None
@@ -1629,12 +1631,16 @@ def create_run_report(receipt_path: Path, output_root: Path):
         ('Other processing tokens (expected 0)', f"{tokens.get('7_other_processing', 0):,}"),
         ('Total tokens', f"**{tokens.get('5_total_tokens', 0):,}**"),
     ]
-    failure_rows = [('Failed calls by mode', format_counts(actuals['failed_calls']))]
-    if not gen:
-        failure_rows += [
-            ('Batch loss count', actuals['batch_loss_count']),
-            ('Batch loss by cause', format_counts(actuals['batch_loss_by_cause'])),
-        ]
+
+    na_no_input = "n/a (no input set in this pass)"
+    failure_rows = [
+        ('Failed calls by mode', format_counts(actuals['failed_calls'])),
+        ('Batch loss count',
+         na_no_input if gen else actuals['batch_loss_count']),
+        ('Batch loss by cause',
+         na_no_input if gen else format_counts(actuals['batch_loss_by_cause'])),
+    ]
+
     rejection_rows = [
         ('Records generated' if gen else 'Records sent',
          actuals['records_generated'] if gen else actuals['records_sent']),
@@ -1701,36 +1707,44 @@ def create_run_report(receipt_path: Path, output_root: Path):
 {render_markdown_rows(global_metrics)}
 
 ## 📊 Summary
+*Calls made, questions saved, and token use for this pass.*
 
 | Resource | Count |
 |:---|---:|
 {render_markdown_rows(summary_rows)}
 
-## ⛔ Failed calls (no records came back)
+## ⛔ Failed calls
+*Calls where nothing came back (API error, blocked, unparseable or empty response).*
 
 | Metric | Value |
 |:---|---:|
 {render_markdown_rows(failure_rows)}
 
-## 🧪 Rejections (records came back, failed validation)
+## 🧪 Rejections
+*Records that came back but failed validation, and the rejection rate.*
 
 | Metric | Value |
 |:---|---:|
 {render_markdown_rows(rejection_rows)}
 
 ## 🗂️ By question type
+*Calls and records for each question type.*
 
 {render_markdown_table(type_headers, type_rows)}
 
 ## 🔎 Calls needing attention
+*Each call that lost output: where it came from and why. For troubleshooting and re-runs.*
 
 {calls_needing_attention_table}
 
-## 🛑 Generation pipeline strategy stops
+## 🛑 Strategy stops
+*Question types the circuit breaker stopped early, and the chapters never attempted.*
 
 {strategy_stops_table}
 
 ## 📂 Output Artifacts
+*Locations of this pass's files.*
+
 Questions: `{rel}/` (filenames start with `{run_id}_`)  
 Call log: `{receipt['calls_file']}`  
 Receipt: `{receipt_path.name}`
