@@ -1,12 +1,11 @@
 # Engineering Backlog
 
 ## Now / Next
-1. Pre-book-run report items: "calls needing attention" list + circuit-breaker stop reason in the receipt (§8)
-2. Pipeline orchestrator, full chain only (§8; pending design change #4)
-3. First full book run, through the orchestrator
-4. Claim decomposition (E6): Gate 0, on the book run's data (§8)
-5. FastAPI service layer + architecture diagram + README (§3, §13)
-6. Validate main in a container build (§10)
+1. Pipeline orchestrator, full chain only (§8; pending design change #4) — in progress
+2. First full book run, through the orchestrator
+3. Claim decomposition (E6): Gate 0, on the book run's data (§8)
+4. FastAPI service layer + architecture diagram + README (§3, §13)
+5. Validate main in a container build (§10)
 ---
 
 ## 1. Testing
@@ -113,14 +112,21 @@
 
 ## 8. Generation & Enrichment Pipelines (Phase 2)
 
+### Done (Dec 2026)
+- [x] **"Calls needing attention" list in the report** — generation: question type × chapters + failure cause; enrichment: question type × call id + cause. Lets the user decide which chapters / calls to redo. Done: every call that lost output, with location and cause, in the receipt and report (no threshold; stored as data for the targeted re-run)
+- [x] **Circuit-breaker stop reason in the receipt** — a strategy aborted after `MAX_FAILURES` is currently only visible in the log. Done: `strategy_stops` in the receipt (chapters not attempted, failure streak, limit) and report; pass status PARTIAL
+- [x] **Same report layout for every pass** — inapplicable items shown as n/a with the reason; one-line description per section
+
 ### Before the first book run
-- [ ] **"Calls needing attention" list in the report** — generation: question type × chapters + failure cause; enrichment: question type × call id + cause. Lets the user decide which chapters / calls to redo
-- [ ] **Circuit-breaker stop reason in the receipt** — a strategy aborted after `MAX_FAILURES` is currently only visible in the log
 - [ ] **Pipeline orchestrator, full chain** (pending design change #4) — a parent flow running generation → lex → semantic as subflows. Generation-only and enrichment-only modes are added once the full chain works
   - Its entry point mints the run id once and attaches file logging once; flows receive the run id and no longer mint it
   - `--trial` on the orchestrator is the integrated run (real API, trial tree); each module's `__main__` becomes a trial-only smoke test
   - Between passes: continue with whatever survived; skip a pass only when its input is empty, and log why
   - Tests: happy path through the parent flow; empty generation output → enrichment not called
+  - Done (Dec 2026): `start_run` helper (the caller mints the run id and attaches logging); flows renamed as passes (`generation_pass`, `enrichment_pass`); passes return a `PassResult` with a `PassStatus` (enrichment judged against its input set)
+  - Remaining: `run_question_pipeline.py` (parent flow, `main()`, run status = worst of the passes, summary line, non-zero exit on FAILED); module `__main__`s as trial-only smoke tests, wrapped in `main()`; design change #4 status and docs
+  - Skipping on empty input is required, not optional: `enrichment_pass` raises on an empty `dto_list`, so without the skip an empty generation output would crash the run instead of ending it as FAILED
+  - After the run, a person decides: move to validation, halt, or re-run (manual for now; could be automated from the run status later)
 - [ ] **E6 claim decomposition** — parked until after the book run. Decision grid in `notebooks/02_research/09_claim_decomp/claim_decomposition_plan.md`; no dependency on generation blocks the book run (plan § 4), so the gates run on the book run's output
 
 ### Open decisions
