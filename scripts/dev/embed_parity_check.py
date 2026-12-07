@@ -41,7 +41,7 @@ When to run
 This is a manual check, not a pytest test: it needs two environments
 (e.g. the dev venv and the running container).
 
-sage: old pin vs new pin (main workflow)
+Usage: old pin vs new pin (main workflow)
 -----------------------------------------
 Your dev venv holds the NEW pin. A throwaway venv holds the OLD pin, so only
 the bumped package differs between the two runs. Run all commands from the
@@ -88,7 +88,7 @@ emb_*.npy files are throwaway artifacts and are gitignored.
 
 Example record
 --------------
-torch 2.10.0+cpu (runtime container) vs 2.13.0 (dev), Nov 2026:  
+torch  2.9.1 vs 2.13.0 (dev), Nov 2026:  
 max abs diff 1.35e-07, min cosine 0.99999994 (equivalent; float32 rounding)
 """
 
