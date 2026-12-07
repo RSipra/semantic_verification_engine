@@ -20,7 +20,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 import scripts.pipelines.generate_questions.enrich_questions as enr
-from core.telemetry import FailureMode
+from core.telemetry import FailureMode, PassStatus, QuarantineEntry
 
 CONFIG = enr.lex_config
 LLM_PASS = CONFIG["llm_pass"]
@@ -161,7 +161,8 @@ class _NoSleepTime:
 def enr_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-argument
     """
     Offline enrichment flow. Returns a namespace with:
-      run(fake_call, dtos) -> NS(dtos, quarantine, actuals, calls)
+      run(fake_call, dtos) -> NS(dtos, status, quarantine, actuals, calls)
+    The quarantine is read from its file (the flow no longer returns it).
     """
     runs_dir, output_dir = tmp_path / "runs", tmp_path / "output"
     runs_dir.mkdir()
@@ -182,14 +183,20 @@ def enr_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-a
     def run(fake_call, dtos, configuration=CONFIG):
         monkeypatch.setattr(enr, "make_api_call", fake_call)
         run_id = "test_enrich"
-        out_dtos, quarantine = enr.enrichment_pass(
+        result = enr.enrichment_pass(
             run_id=run_id, dto_list=dtos, configuration=configuration,
             runs_dir=runs_dir, output_dir=output_dir)
         llm_pass = configuration["llm_pass"]
-        receipt = json.loads((runs_dir / f"{run_id}_{llm_pass}_receipt.json")
-                             .read_text(encoding="utf-8"))
-        return NS(dtos=out_dtos, quarantine=quarantine, actuals=receipt["actuals"],
-                  calls=read_jsonl(runs_dir / receipt["calls_file"]))
+        receipt_path = runs_dir / f"{run_id}_{llm_pass}_receipt.json"
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        # the PassResult envelope agrees with what the pass wrote
+        assert result.llm_pass == llm_pass
+        assert result.receipt_path == receipt_path
+        assert receipt["status"] == result.status.value
+        quarantine = [QuarantineEntry.model_validate(e)
+                      for e in read_jsonl(runs_dir / f"{run_id}_{llm_pass}_quarantine.jsonl")]
+        return NS(dtos=list(result.questions), status=result.status, quarantine=quarantine,
+                  actuals=receipt["actuals"], calls=read_jsonl(runs_dir / receipt["calls_file"]))
 
     return NS(run=run)
 
@@ -212,6 +219,7 @@ def test_flow_happy_path(enr_env, fake, batch, wrap):
     text = wrap(json.dumps(good_records(batch)))
     result = enr_env.run(returns(fake.text_response(text)), batch)
     assert len(result.dtos) == N
+    assert result.status is PassStatus.SUCCESS          # every question came back
     assert result.quarantine == []
     assert result.actuals["records_sent"] == N
     assert result.actuals["records_written"] == N
@@ -225,6 +233,7 @@ def test_flow_one_record_rejected(enr_env, fake, batch):   # (C)
     del records[1]["hint_1"]
     result = enr_env.run(returns(fake.text_response(json.dumps(records))), batch)
     assert len(result.dtos) == N - 1
+    assert result.status is PassStatus.PARTIAL          # one question lost: a shortfall
     assert len(result.quarantine) == 1
     assert result.quarantine[0].failure_mode is FailureMode.DTO_CONSTRUCTION
     assert result.actuals["records_rejected"] == 1
@@ -279,6 +288,7 @@ CALL_LEVEL = [
 def test_flow_call_level_failure(enr_env, fake, batch, label, build, mode, error_part):
     result = enr_env.run(build(fake, batch), batch)
     assert result.dtos == [], label
+    assert result.status is PassStatus.FAILED           # nothing came back
     assert len(result.quarantine) == 1                  # one entry covers the whole batch
     entry = result.quarantine[0]
     assert entry.failure_mode is mode
@@ -338,6 +348,7 @@ def test_flow_semantic_happy_path(enr_env, fake, lex_dtos):
     response = fake.text_response(json.dumps(semantic_records(lex_dtos)))
     result = enr_env.run(returns(response), lex_dtos, configuration=SEMANTIC)
     assert len(result.dtos) == N
+    assert result.status is PassStatus.SUCCESS
     assert result.quarantine == []
     assert result.actuals["records_written"] == N
     assert result.actuals["record_accounting_consistent"] is True
@@ -347,3 +358,21 @@ def test_flow_semantic_rejects_lexical_pass_input(enr_env, fake, batch):
     # the semantic pass takes the lexical pass's output; raw drafts are refused up front
     with pytest.raises(TypeError, match="instances of"):
         enr_env.run(returns(fake.text_response("[]")), batch, configuration=SEMANTIC)
+
+
+def test_flow_partial_when_one_batch_fails(enr_env, fake, batch, monkeypatch):
+    # two chunks (2 + 1 questions): the first call fails, the second succeeds, so some
+    # questions are lost in a failed batch rather than rejected: still a shortfall
+    monkeypatch.setattr(enr, "CHUNK_SIZE", 2)
+    calls = {"n": 0}
+
+    def first_call_fails(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("simulated transport failure")
+        return fake.text_response(json.dumps(good_records(batch[2:])))
+
+    result = enr_env.run(first_call_fails, batch)
+    assert len(result.dtos) == 1
+    assert result.status is PassStatus.PARTIAL
+    assert result.actuals["batch_loss_count"] == 2

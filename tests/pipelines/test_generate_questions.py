@@ -22,7 +22,7 @@ import pytest
 
 from core.constants import Book
 import scripts.pipelines.generate_questions.generate_questions as gen
-from core.telemetry import FailureMode
+from core.telemetry import FailureMode, PassStatus
 from scripts.corpus.preflight import PreflightResult
 
 SHA = "a" * 64
@@ -173,18 +173,22 @@ def gen_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-a
         # the fixture plays the caller: it starts the run (run id + file logging), as
         # __main__ and the orchestrator do, then hands the run id to the flow
         run_id, log_path = gen.start_run(is_trial=True, logs_dir=dirs["logs"])
-        receipt_path, _ = gen.generation_pass(
+        result = gen.generation_pass(
             run_id=run_id,
             target_books=[Book.BOOK_3], tasks_to_run=list(tasks),
             chapter_limit=chapters, batch_size=batch_size,
             runs_dir=dirs["runs"], output_dir=dirs["output"],
             manifests_dir=dirs["manifests"])
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt = json.loads(result.receipt_path.read_text(encoding="utf-8"))
         assert receipt["run_id"] == run_id          # the flow used the id it was given
+        # the PassResult envelope agrees with what the pass wrote
+        assert result.llm_pass == "generation"
+        assert receipt["status"] == result.status.value
+        assert len(result.questions) == receipt["actuals"]["records_written"]
         manifest_path = dirs["manifests"] / f"{run_id}_generation_manifest.json"
         return NS(
             run_id=run_id,
-            status=receipt["status"],
+            status=result.status,
             actuals=receipt["actuals"],
             calls=read_jsonl(dirs["runs"] / receipt["calls_file"]),
             quarantine=read_jsonl(dirs["runs"] / f"{run_id}_generation_quarantine.jsonl"),
@@ -223,7 +227,7 @@ def test_flow_happy_path_writes_questions_with_lineage(gen_env, fake):
     assert result.actuals["records_written"] == 2
     assert result.actuals["record_accounting_consistent"] is True
     assert result.actuals["calls_needing_attention"] == []     # nothing lost, no rows
-    assert result.status == "SUCCESS"
+    assert result.status is PassStatus.SUCCESS
     assert result.actuals["strategy_stops"] == {}               # breaker exists, never tripped
     assert result.quarantine == []
     assert len(result.questions) == 2
@@ -328,7 +332,7 @@ def test_flow_circuit_breaker_stops_after_max_failures(gen_env):
         "chapters_not_attempted": ["prisoner_of_azkaban_chapter_06.txt"],
         "failure_streak": {FailureMode.TRANSPORT.value: gen.MAX_FAILURES},
         "max_failures": gen.MAX_FAILURES}}
-    assert result.status == "FAILED"          # stopped AND nothing saved: FAILED wins
+    assert result.status is PassStatus.FAILED          # stopped AND nothing saved: FAILED wins
 
 
 def test_flow_breaker_not_tripped_when_last_batch_fails(gen_env):
@@ -337,7 +341,7 @@ def test_flow_breaker_not_tripped_when_last_batch_fails(gen_env):
     result = gen_env.run(raise_transport, chapters=gen.MAX_FAILURES, batch_size=1)
     assert len(result.calls) == gen.MAX_FAILURES
     assert result.actuals["strategy_stops"] == {}
-    assert result.status == "FAILED"
+    assert result.status is PassStatus.FAILED
 
 
 def test_flow_partial_when_one_type_stops_and_another_saves(gen_env, fake):
@@ -354,7 +358,7 @@ def test_flow_partial_when_one_type_stops_and_another_saves(gen_env, fake):
 
     result = gen_env.run(first_calls_fail, chapters=6, batch_size=1,
                          tasks=("EX_Generation", "FR_Generation"))
-    assert result.status == "PARTIAL"
+    assert result.status is PassStatus.PARTIAL
     stops = result.actuals["strategy_stops"]
     assert list(stops) == ["EX"]                       # FR completed, so it is not listed
     assert stops["EX"]["chapters_not_attempted"] == ["prisoner_of_azkaban_chapter_06.txt"]

@@ -154,6 +154,9 @@ from typing import List, Optional, Dict, Any, Tuple
 import json
 import uuid
 from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -168,7 +171,7 @@ from pydantic import BaseModel, ValidationError
 # Using the "Src Layout" (pip install -e .)
 from core.constants import Book, QuestionSource, QuestionType
 from core.models import CorpusId, DraftQuestion, Sha256Hex
-from core.telemetry import FailureMode, GenerationCallEntry, QuarantineEntry, StrategyStop
+from core.telemetry import FailureMode, GenerationCallEntry, QuarantineEntry, StrategyStop, PassStatus
 from scripts.pipelines.generate_questions.prompts.pipeline_config import (GENERATION_STRATEGY,
                                                                           GEN_STRATEGY_VERSION,
                                                                           REJECTION_RATE_THRESHOLD,
@@ -204,6 +207,18 @@ QUARANTINE = "quarantine.jsonl"
 
 LLM_PASS_GEN = 'generation'
 
+# standardized llm pass payload shape
+@dataclass(frozen=True)
+class PassResult:
+    """
+    What a pass hands back to its caller: its outcome and the questions for the next
+    step. In-memory only (never written); the full accounting is in the receipt.
+    """
+    llm_pass: str
+    status: PassStatus
+    # Sequence (read-only) of DraftQuestion, LexDraftQuestion, or SyntheticStandard
+    questions: Sequence[DraftQuestion]
+    receipt_path: Path  # Path to the receipt file (json) for this pass
 
 # Override http request options (prevent rpd saturation)
 # SDK 500 retry policy: same as SDK default but with 30s budget instead of 600s
@@ -1406,7 +1421,7 @@ def _strategy_stop_row(question_type: str,
 
 # run level summary of calls and records + checking invariant identities.
 @task
-def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: str,
+def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: PassStatus,
                         calls_file: Path, runs_dir:Path,
                         strategy_stopped_chapters: dict[str, list[str]]| None = None
                         ) -> Path:
@@ -1474,7 +1489,20 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: st
         pipeline_id: Versioned identifier for the pipeline code that ran.
         run_id: Run identifier.
         llm_pass: e.g. "generation", "lex_enrichment", "semantic_enrichment".
-        status: "SUCCESS", "PARTIAL", or "FAILED".
+        status: PassStatus: did the pass do what it planned? Written to the receipt
+            as its string value. The two kinds of pass judge that differently, on purpose:
+            - generation has no input set (the model decides how many questions to
+              write), so rejected records are normal yield, not a shortfall:
+              SUCCESS: questions saved and every planned call made;
+              PARTIAL: questions saved, but the circuit breaker stopped a question type;
+              FAILED:  no questions saved.
+            - enrichment has a known input set (every question sent should come back),
+              so any loss is a shortfall:
+              SUCCESS: every question came back;
+              PARTIAL: some were lost (rejected records, or a batch whose call failed);
+              FAILED:  none came back.
+            No loss threshold yet; an acceptable-loss rate could relax enrichment's
+            PARTIAL later, once runs show what normal loss looks like.
         calls_file: Path to the file containing API call records.
         runs_dir: Path to the where the run receipts are to be stored.
         strategy_stopped_chapters: question type → chapter names never attempted
@@ -1533,7 +1561,7 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: st
         "pipeline_id": pipeline_id,
         "run_id": run_id,
         "llm_pass": llm_pass,
-        "status": status,
+        "status": status.value,
         "timestamp_end": datetime.now(timezone.utc).isoformat(),
         "calls_file": calls_file.name,
         "actuals": {
@@ -1822,7 +1850,7 @@ def generation_pass(run_id: str,
                     runs_dir: Path = RUNS_DIR,
                     output_dir: Path = OUTPUT_DIR,
                     manifests_dir: Path = MANIFESTS_DIR,
-                    ):
+                    ) -> PassResult:
     """
    Orchestrates the full generation lifecycle: Initialization -> Manifest -> Batched 
    Execution -> Reporting.
@@ -1845,6 +1873,15 @@ def generation_pass(run_id: str,
         runs_dir (Path, default=RUNS_DIR): Directory for run artifacts (receipts, calls, quarantine).
         output_dir (Path, default=OUTPUT_DIR): Directory for generated question files.
         manifests_dir (Path, default=MANIFESTS_DIR): Directory for run manifests.
+
+    Returns:
+        PassResult:
+            llm_pass: "generation".
+            status: PassStatus. FAILED if no questions were saved; PARTIAL if the
+                circuit breaker stopped a question type; otherwise SUCCESS. Rejected
+                records don't change it (definitions: save_run_completion).
+            questions: the DraftQuestions written, input for lexical enrichment.
+            receipt_path: this pass's run receipt (full accounting).
 
     Examples:
         >>> # 0. Start the run (one per run: start a new one before each example)
@@ -2235,20 +2272,20 @@ def generation_pass(run_id: str,
     # D.1: pass outcome for the receipt. Order matters: a pass can have a stopped
     # strategy AND no questions saved; that is FAILED, so check it first
     if total_questions == 0:
-        status = "FAILED"
+        status = PassStatus.FAILED
     elif strategy_stops:
-        status = "PARTIAL"
+        status = PassStatus.PARTIAL
     else:
-        status = "SUCCESS"
+        status = PassStatus.SUCCESS
 
     # D.2: summary report for Prefect UI / terminal
     # save actual metrics of run for traceability (run "reciept")
-    receipt_path = save_run_completion(pipeline_id,
-                                       run_id,
-                                       LLM_PASS_GEN,
-                                       status,
-                                       calls_file,
-                                       runs_dir,
+    receipt_path = save_run_completion(pipeline_id=pipeline_id,
+                                       run_id=run_id,
+                                       llm_pass=LLM_PASS_GEN,
+                                       status=status,
+                                       calls_file=calls_file,
+                                       runs_dir=runs_dir,
                                        strategy_stopped_chapters=strategy_stops)
     # created from file (saved content)
     create_run_report(receipt_path, output_dir)
@@ -2265,7 +2302,11 @@ def generation_pass(run_id: str,
     # completion update
     logger.info("🏁 Generation Completed: %s",run_id)
 
-    return receipt_path, all_draft_questions  # return for testing and validation
+    # for the caller (orchestrator): next pass's input + outcome.
+    return PassResult(llm_pass=llm_pass,
+                      status=status,
+                      questions=all_draft_questions,
+                      receipt_path=receipt_path)
 
 if __name__ == "__main__":
 

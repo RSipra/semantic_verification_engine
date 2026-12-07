@@ -30,6 +30,16 @@ class FailureMode(str, Enum):
     ID_MISMATCH = "id_mismatch" # response did not match existing id of question
     EMPTY_RESULT = "empty_result" # valid jsonl (passes parsable check) but empty list / zero records returned
 
+# Enum for pipeline payload LLM PassResult status
+class PassStatus(str, Enum):
+    """
+    Outcome of one LLM pass: did it do what it planned? Written to the run receipt.
+    Generation and enrichment judge it differently: see save_run_completion (status).
+    """
+    SUCCESS = "SUCCESS"
+    PARTIAL = "PARTIAL"
+    FAILED = "FAILED"
+
 ## LLM API CALLS
 
 # common to all llm calls

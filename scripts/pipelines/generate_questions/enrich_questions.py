@@ -98,7 +98,7 @@ from pydantic import ValidationError
 from prefect import flow, get_run_logger
 
 from core.models import DraftQuestion
-from core.telemetry import EnrichmentCallEntry, FailureMode
+from core.telemetry import EnrichmentCallEntry, FailureMode, PassStatus
 from scripts.pipelines.generate_questions.prompts.pipeline_config import ENRICHMENT_STRATEGY
 from scripts.pipelines.generate_questions.generate_questions import (short_uuid,
                                                                      extract_json_from_response,
@@ -114,7 +114,8 @@ from scripts.pipelines.generate_questions.generate_questions import (short_uuid,
                                                                      build_quarantine_entry,
                                                                      write_quarantine,
                                                                      format_counts,
-                                                                     CONFIG_PATH, CALLS)
+                                                                     CONFIG_PATH, CALLS,
+                                                                     PassResult)
 
 import notebook_support.notebook_config as nb_cfg
 
@@ -356,7 +357,7 @@ def enrichment_pass(run_id: str,
                     dto_list: Sequence[DraftQuestion],
                     configuration:dict,
                     runs_dir: Path = RUNS_DIR,
-                    output_dir: Path = OUTPUT_DIR):
+                    output_dir: Path = OUTPUT_DIR) -> PassResult:
     """
     Run one LLM enrichment pass over a batch of questions.
 
@@ -408,6 +409,20 @@ def enrichment_pass(run_id: str,
     - rejection   — the call returned output, but an individual record failed DTO
                     construction. Measured as records_sent - records_written on a
                     call with no failure_mode.
+
+    Pass status (PassStatus): judged against the input set, every question sent
+    should come back enriched:
+        - SUCCESS: every question came back.
+        - PARTIAL: some were lost (rejected records, or a batch whose call failed).
+        - FAILED:  none came back. (An empty input never gets here: it raises.)
+
+    Why this differs from generation: generation has no input set (the model decides
+    how many questions to write), so rejected records there are normal yield, not a
+    shortfall; only a stopped question type makes generation PARTIAL. Enrichment
+    knows exactly what it was given, so any loss is a shortfall against the plan.
+    No loss threshold yet: an acceptable-loss rate could relax PARTIAL later, once
+    runs show what normal loss looks like. Definitions for both passes:
+    save_run_completion (status).
    
     Args:
         run_id: Identifier for this pipeline run, used in checkpoint filenames.
@@ -423,8 +438,14 @@ def enrichment_pass(run_id: str,
             nb_cfg.TRIAL_GENERATED_QUESTIONS_DIR for a throwaway run.
 
     Returns:
-        Tuple[list[EnrichedDTO], list[QuarantineEntry]]: the enriched DTOs, and the quarantine
-        entries accumulated across all batches.
+        PassResult:
+            llm_pass: the pass name from `configuration` (lex or semantic enrichment).
+            status: PassStatus. FAILED if no questions came out;
+                PARTIAL if some were lost (rejected or in a failed batch);
+                otherwise SUCCESS (definitions: save_run_completion).
+            questions: the enriched DTOs (`configuration`'s output DTO), input for the
+                next pass or for validation.
+            receipt_path: this pass's run receipt (full accounting).
 
     Raises:
         ValueError: empty input, or a question type with no output DTO configured.
@@ -706,8 +727,14 @@ def enrichment_pass(run_id: str,
     #  3.1. quarantine threshold check: (num quarantined / num returned) for full run
     run_failure_rate = total_quarantined/total_processed if total_processed else 0
 
-    #  3.2. status of llm pass
-    status = "SUCCESS" if result_dtos else "FAILED"
+    #  3.2. pass status: enrichment has a known input set, so any loss is a
+    #  shortfall (generation differs; definitions in save_run_completion).
+    if not result_dtos:
+        status = PassStatus.FAILED
+    elif len(result_dtos) < len(dto_list):
+        status = PassStatus.PARTIAL
+    else:
+        status = PassStatus.SUCCESS
 
     #  3.3: summary report for Prefect UI / terminal
     # save actual metrics of run for traceability (run "reciept")
@@ -742,7 +769,10 @@ def enrichment_pass(run_id: str,
             total_quarantined, total_processed,
         )
 
-    return result_dtos, all_quarantined
+    return PassResult(llm_pass=llm_pass,
+                      status=status,
+                      questions=result_dtos,
+                      receipt_path=receipt_path)
 
 ## 4. Standalone entry point — runs this module on its own for testing / debugging.
 #
@@ -762,21 +792,21 @@ if __name__ == "__main__":
         # To append this pass to an earlier generation run's artifacts, comment out
         # the line above and set test_id to that run's id, e.g.:
         # test_id = "test20261004_2bddaad2"
-        results, quarantine_lex = enrichment_pass(
+        lex_results = enrichment_pass(
             run_id=test_id,
             dto_list=retrive_dto_from_jsonl_file(test_path),
             configuration=lex_config,
             runs_dir=nb_cfg.TRIAL_RUNS_DIR,
             output_dir=nb_cfg.TRIAL_GENERATED_QUESTIONS_DIR,
             )
-        synthetic_batch, quarantine_semantic = enrichment_pass(
+        semantic_results = enrichment_pass(
             run_id=test_id,
-            dto_list=results,
+            dto_list=lex_results.questions,
             configuration=semantic_config,
             runs_dir=nb_cfg.TRIAL_RUNS_DIR,
             output_dir=nb_cfg.TRIAL_GENERATED_QUESTIONS_DIR,
             )
-        print(synthetic_batch[0].model_dump_json(indent=2))
+        print(semantic_results.questions[0].model_dump_json(indent=2))
     except KeyboardInterrupt:
         # This catches Ctrl+C
         logger = logging.getLogger("prefect")
