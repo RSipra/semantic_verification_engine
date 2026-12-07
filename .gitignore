@@ -118,3 +118,4 @@ test_notebook.ipynb
 
 # Personal working log (kept in the Claude project, not tracked)
 docs/experiments_and_investigations.md
+notebooks/01_demos/02_prefect/
