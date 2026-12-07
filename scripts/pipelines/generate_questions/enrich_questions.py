@@ -1,9 +1,11 @@
 """
 Project: SVE (ref implementation: Harry Potter Trivia)
-Automated Prefect pipeline: enrichment of generated questions.
-======================================================================
+Enrichment passes (Prefect flow): lexical and semantic fields for generated questions
+=====================================================================================
+
 Two LLM enrichment passes (downstream of generation pass to produce core fields): 
    (1) lexical enrichment, (2) semantic enrichment.
+These are the second and third steps of the question pipeline.   
 
 Model chain (nothing mutates; each pass constructs the next class):
   DraftQuestion -> LexDraftQuestion.from_draft() -> SyntheticStandard.from_lex()
@@ -348,13 +350,13 @@ def write_as_parquet():
 
 ## 3. ORCHESTRATOR
 
-@flow
+@flow(name="Enrichment Pass")
 # for both enrichment passes (lexical and semantic), the flow is the same, only the config changes.
-def enrich_with_llm_cols(run_id: str, 
-                         dto_list: Sequence[DraftQuestion],
-                         configuration:dict,
-                         runs_dir: Path = RUNS_DIR,
-                         output_dir: Path = OUTPUT_DIR):
+def enrichment_pass(run_id: str, 
+                    dto_list: Sequence[DraftQuestion],
+                    configuration:dict,
+                    runs_dir: Path = RUNS_DIR,
+                    output_dir: Path = OUTPUT_DIR):
     """
     Run one LLM enrichment pass over a batch of questions.
 
@@ -760,14 +762,14 @@ if __name__ == "__main__":
         # To append this pass to an earlier generation run's artifacts, comment out
         # the line above and set test_id to that run's id, e.g.:
         # test_id = "test20261004_2bddaad2"
-        results, quarantine_lex = enrich_with_llm_cols(
-            run_id=test_id, 
-            dto_list=retrive_dto_from_jsonl_file(test_path), 
+        results, quarantine_lex = enrichment_pass(
+            run_id=test_id,
+            dto_list=retrive_dto_from_jsonl_file(test_path),
             configuration=lex_config,
             runs_dir=nb_cfg.TRIAL_RUNS_DIR,
             output_dir=nb_cfg.TRIAL_GENERATED_QUESTIONS_DIR,
             )
-        synthetic_batch, quarantine_semantic = enrich_with_llm_cols(
+        synthetic_batch, quarantine_semantic = enrichment_pass(
             run_id=test_id,
             dto_list=results,
             configuration=semantic_config,

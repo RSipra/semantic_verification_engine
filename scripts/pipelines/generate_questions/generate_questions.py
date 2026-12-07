@@ -1,11 +1,11 @@
 """
 Project: SVE (ref implementation: Harry Potter Trivia)
-Automated Question Generation Pipeline using PREFECT.
+Generation pass (Prefect flow): question generation from certified chapters.
 ===================================================================================
 
-This module orchestrates the end-to-end flow of generating trivia questions using
-Google's Gemini models (Pro & Flash). It handles API interactions, token accounting,
-data lineage tracking via manifests, and per-call failure accounting.
+The first step of the question pipeline. This module orchestrates the flow of generating
+trivia questions using Google's Gemini models (Pro & Flash). It handles API interactions,
+token accounting, data lineage tracking via manifests, and per-call failure accounting.
 
 KEY COMPONENTS:
     - Model-per-Task routing: each question type sets its own model in pipeline_config
@@ -61,28 +61,28 @@ USAGE:
 
     **Python (Notebook/Script):** the caller starts the run, then passes its id to the flow
     >>> from scripts.pipelines.generate_questions.generate_questions import (
-    ...    generate_questions_pipeline, start_run, LOGS_DIR)
+    ...    generation_pass, start_run, LOGS_DIR)
     >>> from core.constants import Book
     >>> run_id, _ = start_run(is_trial=False, logs_dir=nb_cfg.LOGS_DIR)
     >>> # 1. Standard Full Run
-    >>> generate_questions_pipeline(run_id=run_id, target_books=[Book.BOOK_3, Book.BOOK_4, Book.BOOK_7])
+    >>> generation_pass(run_id=run_id, target_books=[Book.BOOK_3, Book.BOOK_4, Book.BOOK_7])
     >>> # 2. Partial Pilot
-    >>> generate_questions_pipeline(run_id=run_id, target_books=[Book.BOOK_4], tasks_to_run=['MCQ_Generation'], chapter_limit=5)
+    >>> generation_pass(run_id=run_id, target_books=[Book.BOOK_4], tasks_to_run=['MCQ_Generation'], chapter_limit=5)
     >>> # 3. Canary Run (troubleshooting)
-    >>> generate_questions_pipeline(run_id=run_id, target_books=[Book.BOOK_3], target_chapters=[15, 16])
+    >>> generation_pass(run_id=run_id, target_books=[Book.BOOK_3], target_chapters=[15, 16])
     >>> # 4. Demo Run
-    >>> generate_questions_pipeline(run_id=run_id, target_books=[Book.BOOK_3],chapter_limit=1)
+    >>> generation_pass(run_id=run_id, target_books=[Book.BOOK_3],chapter_limit=1)
     >>> # 5. Thematic Run
-    >>> generate_questions_pipeline(run_id=run_id, target_books=[Book.THEME_DOBBY], batch_size=10)
+    >>> generation_pass(run_id=run_id, target_books=[Book.THEME_DOBBY], batch_size=10)
     >>> # 6. Trial Run (no --trial flag in Python; pass the directories)
     >>> import notebook_support.notebook_config as nb_cfg
     >>> run_id, _ = start_run(is_trial=True, logs_dir=nb_cfg.TRIAL_LOGS_DIR)
-    >>> generate_questions_pipeline(run_id=run_id,
-    ...                             target_books=[Book.BOOK_3],
-    ...                             chapter_limit=1,
-    ...                             runs_dir=nb_cfg.TRIAL_RUNS_DIR,
-    ...                             output_dir=nb_cfg.TRIAL_GENERATED_QUESTIONS_DIR,
-    ...                             manifests_dir=nb_cfg.TRIAL_MANIFESTS_DIR)
+    >>> generation_pass(run_id=run_id,
+    ...                 target_books=[Book.BOOK_3],
+    ...                 chapter_limit=1,
+    ...                 runs_dir=nb_cfg.TRIAL_RUNS_DIR,
+    ...                 output_dir=nb_cfg.TRIAL_GENERATED_QUESTIONS_DIR,
+    ...                 manifests_dir=nb_cfg.TRIAL_MANIFESTS_DIR)
 
 FAILURE HANDLING:
 
@@ -1812,17 +1812,17 @@ Receipt: `{receipt_path.name}`
 
 ## ORCHESTRATOR
 
-@flow(name="Automated Question Generation")
-def generate_questions_pipeline(run_id: str,
-                                target_books: List[Book],
-                                target_chapters: Optional[List[int]] = None,
-                                tasks_to_run: Optional[List[str]] = None,
-                                chapter_limit: Optional[int] = None,
-                                batch_size: int =2,
-                                runs_dir: Path = RUNS_DIR,
-                                output_dir: Path = OUTPUT_DIR,
-                                manifests_dir: Path = MANIFESTS_DIR,
-                                ):
+@flow(name="Generation Pass")
+def generation_pass(run_id: str,
+                    target_books: List[Book],
+                    target_chapters: Optional[List[int]] = None,
+                    tasks_to_run: Optional[List[str]] = None,
+                    chapter_limit: Optional[int] = None,
+                    batch_size: int =2,
+                    runs_dir: Path = RUNS_DIR,
+                    output_dir: Path = OUTPUT_DIR,
+                    manifests_dir: Path = MANIFESTS_DIR,
+                    ):
     """
    Orchestrates the full generation lifecycle: Initialization -> Manifest -> Batched 
    Execution -> Reporting.
@@ -1847,12 +1847,14 @@ def generate_questions_pipeline(run_id: str,
         manifests_dir (Path, default=MANIFESTS_DIR): Directory for run manifests.
 
     Examples:
+        >>> # 0. Start the run (one per run: start a new one before each example)
+        >>> run_id, _ = start_run(is_trial = False, logs_dir = LOGS_DIR)
         >>> # 1. Standard Full Run
-        >>> generate_questions_pipeline(target_books=[Book.BOOK_3])
+        >>> generation_pass(run_id=run_id, target_books=[Book.BOOK_3])
         >>> # 2. Surgical Canary Run (Specific Chapters)
-        >>> generate_questions_pipeline(target_books=[Book.BOOK_3], target_chapters=[15, 16])
+        >>> generation_pass(run_id=run_id, target_books=[Book.BOOK_3], target_chapters=[15, 16])
         >>> # 3. Thematic Run (High Throughput)
-        >>> generate_questions_pipeline(target_books=[Book.THEME_DOBBY], batch_size=10)
+        >>> generation_pass(run_id=run_id, target_books=[Book.THEME_DOBBY], batch_size=10)
         
     -----
     # TODO (caching): chapter-major loop + chapter-first prompts would make chapter
@@ -2342,7 +2344,7 @@ if __name__ == "__main__":
             logs_dir=logs_dir,
             )
         # 5. Run the Flow
-        generate_questions_pipeline(
+        generation_pass(
             run_id=run_id,
             target_books=target_book_enums,
             target_chapters=args.chapters,

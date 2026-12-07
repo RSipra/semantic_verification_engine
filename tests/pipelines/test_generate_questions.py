@@ -5,7 +5,7 @@ Tests for scripts/pipelines/generate_questions/generate_questions.py.
 - process_and_save_response: lineage stamping (ADR-P2-027)
 - the flow: happy path and every failure branch, with the API faked
 
-Flow tests run the REAL generate_questions_pipeline with the outside world replaced:
+Flow tests run the REAL `generation_pass` with the outside world replaced:
 invented chapter files in tmp_path, preflight returning a result for those files (preflight
 has its own tests), no API key, no token counting, no pacing sleeps, and make_api_call
 returning a crafted response. All artifacts go to tmp_path.
@@ -173,7 +173,7 @@ def gen_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-a
         # the fixture plays the caller: it starts the run (run id + file logging), as
         # __main__ and the orchestrator do, then hands the run id to the flow
         run_id, log_path = gen.start_run(is_trial=True, logs_dir=dirs["logs"])
-        receipt_path, _ = gen.generate_questions_pipeline(
+        receipt_path, _ = gen.generation_pass(
             run_id=run_id,
             target_books=[Book.BOOK_3], tasks_to_run=list(tasks),
             chapter_limit=chapters, batch_size=batch_size,

@@ -4,7 +4,7 @@ Tests for scripts/pipelines/generate_questions/enrich_questions.py (lexical pass
 - helpers: chunk_by_type, serialize_dtos_to_json, prepare_enrichment_prompt, convert_to_dto
 - the flow: happy path and every failure branch, with the API faked
 
-Flow tests run the REAL enrich_with_llm_cols with the API boundary replaced (no API key,
+Flow tests run the REAL `enrichment_pass` with the API boundary replaced (no API key,
 no token counting, no pacing sleeps, make_api_call returning a crafted response). Inputs
 are invented DraftQuestion records, not trial files, so no corpus text is involved and
 nothing depends on an earlier run. All artifacts go to tmp_path.
@@ -182,7 +182,7 @@ def enr_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-a
     def run(fake_call, dtos, configuration=CONFIG):
         monkeypatch.setattr(enr, "make_api_call", fake_call)
         run_id = "test_enrich"
-        out_dtos, quarantine = enr.enrich_with_llm_cols(
+        out_dtos, quarantine = enr.enrichment_pass(
             run_id=run_id, dto_list=dtos, configuration=configuration,
             runs_dir=runs_dir, output_dir=output_dir)
         llm_pass = configuration["llm_pass"]
