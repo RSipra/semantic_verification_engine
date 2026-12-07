@@ -41,45 +41,48 @@ USAGE:
     # 1. Standard Full Run: over all chapters of Books 3, 4, 7 
     $ python -m scripts.pipelines.generate_questions.generate_questions --books BOOK_3 BOOK_4 BOOK_7
     # 2. Partial pilot: e.g.  Book 4, MCQ questions only, first 5 chapters
-    $ python scripts/generate_questions.py --books BOOK_4 --tasks MCQ_Generation --limit 5
+    $ python -m scripts.pipelines.generate_questions.generate_questions --books BOOK_4 --tasks MCQ_Generation --limit 5
     # 3. Canary (targeted) run: Book 3, only chapters 15, 16
-    $ python scripts/generate_questions.py --books BOOK_3 --chapters 15 16
+    $ python -m scripts.pipelines.generate_questions.generate_questions --books BOOK_3 --chapters 15 16
     # 4. Demo: Book 3, chapter 1, Factual Recall questions (FR)
-    $ python scripts/generate_questions.py --books BOOK_3 --tasks FR_Generation --limit 1
+    $ python -m scripts.pipelines.generate_questions.generate_questions --books BOOK_3 --tasks FR_Generation --limit 1
     # 5. Thematic run: using "Theme" dir / excerpt "{theme_prefix}_{descriptive_text}_{number}.txt" 
     #    with batch size being the excerpts to be used within the same API call 
     #    NOTE: Book.THEME_DOBBY will need to defined in Book Enum
     #          currently refused by preflight (no certified theme record yet; see ADR-P2-026)
-    $ python scripts/generate_questions.py --books THEME_DOBBY --batch-size 10
+    $ python -m scripts.pipelines.generate_questions.generate_questions --books THEME_DOBBY --batch-size 10
     # 6. Trial run: any of the above, writing to the disposable tree
-    $ python scripts/generate_questions.py --books BOOK_3 --tasks FR_Generation --limit 1 --trial
+    $ python -m scripts.pipelines.generate_questions.generate_questions --books BOOK_3 --tasks FR_Generation --limit 1 --trial
         **--trial:** redirects every artifact — questions, manifest, calls log,
         receipt, Prefect log file — to `data/trial/`, leaving the real run history
         untouched. Inputs (prompts, source files) are unaffected. The run_id is
         prefixed `test` rather than `run`, so a trial artifact is identifiable even
         if it lands in the wrong directory.
 
-    **Python (Notebook/Script):** same examples as CLI
-    >>> from sscripts.pipelines.generate_questions.generate_questions import generate_questions_pipeline
+    **Python (Notebook/Script):** the caller starts the run, then passes its id to the flow
+    >>> from scripts.pipelines.generate_questions.generate_questions import (
+    ...    generate_questions_pipeline, start_run, LOGS_DIR)
     >>> from core.constants import Book
+    >>> run_id, _ = start_run(is_trial=False, logs_dir=nb_cfg.LOGS_DIR)
     >>> # 1. Standard Full Run
-    >>> generate_questions_pipeline(target_books=[Book.BOOK_3, Book.BOOK_4, Book.BOOK_7])
+    >>> generate_questions_pipeline(run_id=run_id, target_books=[Book.BOOK_3, Book.BOOK_4, Book.BOOK_7])
     >>> # 2. Partial Pilot
-    >>> generate_questions_pipeline(target_books=[Book.BOOK_4], tasks_to_run='MCQ_Generation', chapter_limit=5)
+    >>> generate_questions_pipeline(run_id=run_id, target_books=[Book.BOOK_4], tasks_to_run=['MCQ_Generation'], chapter_limit=5)
     >>> # 3. Canary Run (troubleshooting)
-    >>> generate_questions_pipeline(target_books=[Book.BOOK_3], target_chapters=[15, 16])
+    >>> generate_questions_pipeline(run_id=run_id, target_books=[Book.BOOK_3], target_chapters=[15, 16])
     >>> # 4. Demo Run
-    >>> generate_questions_pipeline(target_books=[Book.BOOK_3],chapter_limit=1)
+    >>> generate_questions_pipeline(run_id=run_id, target_books=[Book.BOOK_3],chapter_limit=1)
     >>> # 5. Thematic Run
-    >>> generate_questions_pipeline(target_books=[Book.THEME_DOBBY], batch_size=10)
+    >>> generate_questions_pipeline(run_id=run_id, target_books=[Book.THEME_DOBBY], batch_size=10)
     >>> # 6. Trial Run (no --trial flag in Python; pass the directories)
     >>> import notebook_support.notebook_config as nb_cfg
-    >>> generate_questions_pipeline(target_books=[Book.BOOK_3],
+    >>> run_id, _ = start_run(is_trial=True, logs_dir=nb_cfg.TRIAL_LOGS_DIR)
+    >>> generate_questions_pipeline(run_id=run_id,
+    ...                             target_books=[Book.BOOK_3],
     ...                             chapter_limit=1,
     ...                             runs_dir=nb_cfg.TRIAL_RUNS_DIR,
     ...                             output_dir=nb_cfg.TRIAL_GENERATED_QUESTIONS_DIR,
-    ...                             manifests_dir=nb_cfg.TRIAL_MANIFESTS_DIR,
-    ...                             logs_dir=nb_cfg.TRIAL_LOGS_DIR)
+    ...                             manifests_dir=nb_cfg.TRIAL_MANIFESTS_DIR)
 
 FAILURE HANDLING:
 
@@ -361,12 +364,24 @@ def filter_strategy(strategy: List[Dict], tasks_to_run: Optional[List[str]] = No
     logger.info("Strategy filtered to %s tasks: %s", len(active_strategy),tasks_to_run)
     return active_strategy
 
-@task
-def configure_file_logging(run_id: str, logs_dir: Path):
+
+def configure_file_logging(run_id: str, logs_dir: Path) -> Path:
     """
-    Attaches a FileHandler to the Prefect logger so logs are saved to disk
-    in addition to the Prefect UI/Database.
-    This allows for persistent, grep-able log files that survive local database clears.
+    Attach a file handler to the process-wide `prefect` logger, so every log line
+    in this process (all flows and tasks, plus Prefect's own) is also written to
+    disk, in addition to the Prefect UI / database. The file survives local
+    database clears and can be grepped.
+
+    Call once per run, by the caller that starts the run (never inside a flow):
+    the handler is process-wide, so attaching it again would write every line twice.
+
+    Args:
+        run_id: Identifier of the run; names the log file and is stamped on any
+            log record that doesn't already carry one.
+        logs_dir: Folder the log file is written to (the real or trial logs folder).
+
+    Returns:
+        Path of the log file, `{logs_dir}/{run_id}.log`.
     """
     # Path setup: (run-scoped) the handler attaches to the process-wide
     # prefect logger, so one file captures every pass in this process
@@ -393,7 +408,36 @@ def configure_file_logging(run_id: str, logs_dir: Path):
     # Add handler to logger (to send a copy to this local file handler as well)
     logger.addHandler(fh)
 
-    return str(log_file)
+    return log_file
+
+
+def start_run(is_trial: bool, logs_dir: Path) -> tuple[str, Path]:
+    """
+    Start a run: mint its run id, attach file logging, and announce both.
+
+    Run-level setup, done once by whoever starts the run (a module's `__main__`,
+    later the orchestrator), never inside a flow: every pass of the run shares
+    the run id, and the file handler is process-wide, so it catches the log
+    lines of every flow that runs after it.
+
+    Args:
+        is_trial: True for a trial run; the run id gets a 'test' prefix instead
+            of 'run', so a trial artifact is recognisable even if it lands in
+            the wrong folder.
+        logs_dir: Folder for the run's log file (the real or trial logs folder).
+
+    Returns:
+        The run id (e.g. 'run20261207_1a2b3c4d') and the path of its log file.
+    """
+    run_id = f"{'test' if is_trial else 'run'}{datetime.now().strftime('%Y%m%d')}_{short_uuid()}"
+    # attaches the file handler first to the logger, so all subsequent log messages go
+    # to the file (and the console)
+    log_path = configure_file_logging(run_id, logs_dir)
+    # the process-wide logger
+    logger = logging.getLogger("prefect")
+    logger.info("Starting run %s; UI Logs mirroring to: %s", run_id, log_path)
+
+    return run_id, log_path
 
 @task  #configure the API
 def configure_api(config_path: Path) -> genai.Client:
@@ -1769,7 +1813,8 @@ Receipt: `{receipt_path.name}`
 ## ORCHESTRATOR
 
 @flow(name="Automated Question Generation")
-def generate_questions_pipeline(target_books: List[Book],
+def generate_questions_pipeline(run_id: str,
+                                target_books: List[Book],
                                 target_chapters: Optional[List[int]] = None,
                                 tasks_to_run: Optional[List[str]] = None,
                                 chapter_limit: Optional[int] = None,
@@ -1777,12 +1822,13 @@ def generate_questions_pipeline(target_books: List[Book],
                                 runs_dir: Path = RUNS_DIR,
                                 output_dir: Path = OUTPUT_DIR,
                                 manifests_dir: Path = MANIFESTS_DIR,
-                                logs_dir: Path = LOGS_DIR):
+                                ):
     """
    Orchestrates the full generation lifecycle: Initialization -> Manifest -> Batched 
    Execution -> Reporting.
 
     Args:
+        run_id (str): Unique identifier for this run.
         target_books (List[Book]): The specific books to process.
         target_chapters (List[int], optional): Specific chapter numbers to target (e.g., `[1, 5]`).
         tasks_to_run (List[str], optional): Specific strategies to execute (e.g. 
@@ -1796,6 +1842,9 @@ def generate_questions_pipeline(target_books: List[Book],
               that what matters is total text rather than file count. 
               NOTE: The pipeline supports this but it has not been run — the workable
               limit for excerpts is unconfirmed.
+        runs_dir (Path, default=RUNS_DIR): Directory for run artifacts (receipts, calls, quarantine).
+        output_dir (Path, default=OUTPUT_DIR): Directory for generated question files.
+        manifests_dir (Path, default=MANIFESTS_DIR): Directory for run manifests.
 
     Examples:
         >>> # 1. Standard Full Run
@@ -1815,13 +1864,9 @@ def generate_questions_pipeline(target_books: List[Book],
     # frequent. Requires a prompt experiment first — instruction/source ordering
     # affects output quality (see ex_primacy_bias).    
     """
-    ## A. INITIALIZATION (RUN LEVEL)
+    ## A. INITIALIZATION (PASS LEVEL)
     # A.1: generate identifiers
     pipeline_id = PIPELINE_ID
-    # 'test' prefix when writing to the trial tree, so a trial artifact is
-    # identifiable even if it lands in the wrong directory
-    is_trial = runs_dir == nb_cfg.TRIAL_RUNS_DIR
-    run_id = f"{'test' if is_trial else 'run'}{datetime.now().strftime('%Y%m%d')}_{short_uuid()}"
     run_timestamp = datetime.now(timezone.utc).isoformat()
     llm_pass = LLM_PASS_GEN
 
@@ -1835,16 +1880,14 @@ def generate_questions_pipeline(target_books: List[Book],
             f"Available: {[c['task_name'] for c in GENERATION_STRATEGY]}"
         )
 
-    # A.3.1: Configure the pipeline Prefect logger filehandler
-    log_path = configure_file_logging(run_id, logs_dir)
+    # A.3.1: calls file and the pass's run logger
     calls_file = build_run_artifact_path(runs_dir, run_id, LLM_PASS_GEN, CALLS)
     # A.3.2: Initialize logger and print initiation messages
     base_logger = get_run_logger()
     # Add run_id as 'Trace' id to logger messages
     extra_context = {'run_id': run_id}  
     logger = logging.LoggerAdapter(base_logger, extra_context)
-    logger.info("🚀 Starting Pipeline: %s", run_id)
-    logger.info("Prefects UI Logs mirroring to: %s", log_path)
+    logger.info("🚀 Starting generation pass: %s", run_id)
 
     # A.4: distinguish between a book vs. thematic run
     # target_folder is the ONE source folder for this run (books: the certified corpus
@@ -1929,14 +1972,14 @@ def generate_questions_pipeline(target_books: List[Book],
         #     Loop through batch_size number of chapters per loop (default = 2)
         batches = list(chunk_list(chapter_file_paths, batch_size))
         for i, chapter_batch in enumerate(batches):
-            
+
             # Lineage (ADR-P2-027): certified sha256 of each chapter in this call's batch.
             # [] lookup on purpose: preflight hashed the same chapter_file_paths, so a
             # missing name is a bug and should fail loudly.
             source_chapter_sha256 = {
                 p.name: preflight_result.chapter_sha256[p.name] for p in chapter_batch
             }
-            
+
             # C.0: pacing (safe time delay for RPM limits) - sleep before each call except the first
             # TODO (pacing): only paces WITHIN a strategy — `i` resets per question type,
             # so the first call of each strategy fires straight after the previous
@@ -2223,10 +2266,11 @@ def generate_questions_pipeline(target_books: List[Book],
     return receipt_path, all_draft_questions  # return for testing and validation
 
 if __name__ == "__main__":
-    
+
     # test command:    
-    # python -m scripts.pipelines.generate_questions.generate_questions --books BOOK_3 --tasks FR_Generation --limit 1 --trial
-    
+    # python -m scripts.pipelines.generate_questions.generate_questions
+    # --books BOOK_3 --tasks FR_Generation --limit 1 --trial
+
     # 1. Setup the Argument Parser
     parser = argparse.ArgumentParser(description="Run the Harry Potter Generation Pipeline.")
 
@@ -2244,7 +2288,7 @@ if __name__ == "__main__":
 
     # select a specific book(s) to use
     parser.add_argument(
-        "--books", 
+        "--books",
         nargs="+", 
         choices=["BOOK_3", "BOOK_4", "BOOK_7"], # Constrain inputs
         required=True, 
@@ -2266,7 +2310,7 @@ if __name__ == "__main__":
         default=2,
         help="Chapters per API call. Default: 2 (Proven). Max Rec: 4."
     )
-    
+
     parser.add_argument(
         "--trial",
         action="store_true",
@@ -2279,6 +2323,7 @@ if __name__ == "__main__":
     target_book_enums = [getattr(Book, b) for b in args.books]
 
     try:
+        logs_dir = nb_cfg.TRIAL_LOGS_DIR if args.trial else LOGS_DIR
         # --trial redirects every output to the disposable tree; inputs are unaffected
         # Empty when not a trial, so the flow's own defaults apply.
         trial_dirs = {}
@@ -2287,18 +2332,24 @@ if __name__ == "__main__":
                 "runs_dir": nb_cfg.TRIAL_RUNS_DIR,
                 "output_dir": nb_cfg.TRIAL_GENERATED_QUESTIONS_DIR,
                 "manifests_dir": nb_cfg.TRIAL_MANIFESTS_DIR,
-                "logs_dir": nb_cfg.TRIAL_LOGS_DIR,
             }
-            for d in trial_dirs.values():
+            for d in [*trial_dirs.values(), logs_dir]:
                 d.mkdir(parents=True, exist_ok=True)
 
-        # 4. Run the Flow
-        generate_questions_pipeline(target_books=target_book_enums,
-                                    target_chapters=args.chapters,
-                                    tasks_to_run=args.tasks,
-                                    chapter_limit=args.limit,
-                                    batch_size=args.batch_size,
-                                    **trial_dirs)
+        # 4. Start the Run
+        run_id, _ = start_run(
+            is_trial=args.trial,
+            logs_dir=logs_dir,
+            )
+        # 5. Run the Flow
+        generate_questions_pipeline(
+            run_id=run_id,
+            target_books=target_book_enums,
+            target_chapters=args.chapters,
+            tasks_to_run=args.tasks,
+            chapter_limit=args.limit,
+            batch_size=args.batch_size,
+            **trial_dirs)
     except KeyboardInterrupt:
         # This catches Ctrl+C
         print("\n🛑 User aborted execution via KeyboardInterrupt.")

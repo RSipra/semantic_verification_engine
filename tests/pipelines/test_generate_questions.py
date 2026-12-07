@@ -170,14 +170,17 @@ def gen_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-a
 
     def run(fake_call, chapters=1, batch_size=2, tasks=("FR_Generation",)):
         monkeypatch.setattr(gen, "make_api_call", fake_call)
+        # the fixture plays the caller: it starts the run (run id + file logging), as
+        # __main__ and the orchestrator do, then hands the run id to the flow
+        run_id, log_path = gen.start_run(is_trial=True, logs_dir=dirs["logs"])
         receipt_path, _ = gen.generate_questions_pipeline(
+            run_id=run_id,
             target_books=[Book.BOOK_3], tasks_to_run=list(tasks),
             chapter_limit=chapters, batch_size=batch_size,
             runs_dir=dirs["runs"], output_dir=dirs["output"],
-            manifests_dir=dirs["manifests"], logs_dir=dirs["logs"])
+            manifests_dir=dirs["manifests"])
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        run_id = receipt["run_id"]
-        log_path = dirs["logs"] / f"{run_id}.log"
+        assert receipt["run_id"] == run_id          # the flow used the id it was given
         manifest_path = dirs["manifests"] / f"{run_id}_generation_manifest.json"
         return NS(
             run_id=run_id,
@@ -194,7 +197,7 @@ def gen_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-a
 
     yield NS(run=run)
 
-    # the flow attaches a file handler to the process-wide "prefect" logger on every run;
+    # start_run attaches a file handler to the process-wide "prefect" logger on every run;
     # remove ours so later tests don't keep writing to this test's log file
     for handler in list(prefect_logger.handlers):
         if handler not in handlers_before:
@@ -358,3 +361,20 @@ def test_flow_partial_when_one_type_stops_and_another_saves(gen_env, fake):
     assert stops["EX"]["failure_streak"] == {FailureMode.TRANSPORT.value: gen.MAX_FAILURES}
     assert result.actuals["records_written"] == 6      # FR: one question per chapter
     
+
+def test_start_run_mints_id_and_attaches_file_logging(tmp_path):
+    prefect_logger = logging.getLogger("prefect")
+    before = list(prefect_logger.handlers)
+    try:
+        trial_id, log_path = gen.start_run(is_trial=True, logs_dir=tmp_path)
+        real_id, _ = gen.start_run(is_trial=False, logs_dir=tmp_path)
+        assert trial_id.startswith("test") and real_id.startswith("run")
+        assert trial_id != real_id                       # a fresh id per run
+        assert log_path == tmp_path / f"{trial_id}.log"
+        # the announcement is written to the file the handler just attached
+        assert trial_id in log_path.read_text(encoding="utf-8")
+    finally:
+        for handler in list(prefect_logger.handlers):
+            if handler not in before:
+                prefect_logger.removeHandler(handler)
+                handler.close()
