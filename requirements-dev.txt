@@ -74,7 +74,7 @@ executing==2.2.0
 fakeredis==2.32.1
 fastapi==0.139.0
 fastjsonschema==2.21.1
-filelock==4.2.1
+filelock==4.3.0
 flatten-dict==0.4.2
 flufl.lock==8.2.0
 fonttools==4.63.0
