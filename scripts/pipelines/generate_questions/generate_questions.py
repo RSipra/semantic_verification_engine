@@ -2315,7 +2315,7 @@ if __name__ == "__main__":
     # --books BOOK_3 --tasks FR_Generation --limit 1 --trial
 
     # 1. Setup the Argument Parser
-    parser = argparse.ArgumentParser(description="Run the Harry Potter Generation Pipeline.")
+    parser = argparse.ArgumentParser(description="Run the Harry Potter Generation Pass.")
 
     # 2. Add the '--tasks' argument
     # For selective GENERATION_STRATEGY runs insted of full execution
