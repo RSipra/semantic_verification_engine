@@ -150,11 +150,11 @@ import time
 import argparse
 import logging
 from pathlib import Path
-from typing import List, Optional, Dict, Any, Tuple
+from typing import List, Optional, Dict, Any, Tuple, NoReturn
 import json
 import uuid
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Sequence, Callable
 from dataclasses import dataclass
 
 from dotenv import load_dotenv
@@ -191,7 +191,9 @@ PIPELINE_LOGS_ROOT = nb_cfg.PIPELINE_LOGS_ROOT  # parent dir
 MANIFESTS_DIR = nb_cfg.MANIFESTS_DIR            # run manifests (run plans before execution)
 RUNS_DIR = nb_cfg.RUNS_DIR                      # run receipts + call logs (after execution)
 LOGS_DIR = nb_cfg.LOGS_DIR                      # Prefect file-handler output
-# safety check: ensure directories that will be written to exist immediately
+
+# TODO(commit 3): remove. Import-time side effect: creates the real folders on every
+# import (tests, trial runs). resolve_run_dirs owns folder setup once main() uses it.
 for d in [OUTPUT_DIR, MANIFESTS_DIR, RUNS_DIR, LOGS_DIR]:
     d.mkdir(parents=True, exist_ok=True)
 
@@ -424,6 +426,187 @@ def configure_file_logging(run_id: str, logs_dir: Path) -> Path:
     logger.addHandler(fh)
 
     return log_file
+
+
+## RUN-LEVEL HELPERS
+
+# Exit codes: one definition for every CLI. run_cli and each main() use the
+# constants; EXIT_CODES_HELP is the --help version. Keep the two in step.
+EXIT_SUCCESS = 0
+EXIT_CRASH = 1
+EXIT_PARTIAL = 3
+EXIT_FAILED = 4
+EXIT_INTERRUPTED = 130
+
+EXIT_CODE_BY_STATUS = {
+    PassStatus.SUCCESS: EXIT_SUCCESS,
+    PassStatus.PARTIAL: EXIT_PARTIAL,
+    PassStatus.FAILED: EXIT_FAILED,
+}
+
+EXIT_CODES_HELP = """\
+Exit codes:
+  0    SUCCESS  every pass did what it planned; safe to continue automatically
+  1    crash    an unexpected exception (see the traceback in the log)
+  2    usage    bad command-line arguments (argparse)
+  3    PARTIAL  questions produced, but a pass fell short; a person decides next
+  4    FAILED   the run completed, but produced nothing to validate
+  130  stopped  interrupted with Ctrl+C
+"""
+
+def resolve_run_dirs(is_trial: bool) -> tuple[Path, dict[str, Path]]:
+    """
+    Pick the run's output folders (real or trial) and make sure they exist.
+
+    This is the single place where folders are checked before a CLI run.
+    Code downstream (the flows, save_run_completion, the writers) trusts
+    these folders and does not check them again.
+
+    - Trial: folders live under data/trial/ and are created if missing.
+      The trial tree is meant to be deleted wholesale, so absence is normal.
+    - Real: folders must already exist. A missing one means a wrong path or
+      config, so it fails fast instead of writing to a new, wrong folder.
+
+    Args:
+        is_trial: True for the disposable trial tree, False for the real tree.
+
+    Returns:
+        (logs_dir, flows_dirs):
+        - logs_dir: folder for the run's log file. Passed to start_run.
+        - flow_dirs: {"runs_dir", "output_dir", "manifests_dir"}. Keys match the
+          flows' parameter names, so it can be passed as **flow_dirs.
+
+    Raises:
+        FileNotFoundError: a real folder is missing (names the folder).
+
+    Guarantees:
+        All four folders exist on return.
+    """
+    if is_trial:
+        logs_dir = nb_cfg.TRIAL_LOGS_DIR
+        runs_dir = nb_cfg.TRIAL_RUNS_DIR
+        output_dir = nb_cfg.TRIAL_GENERATED_QUESTIONS_DIR
+        manifests_dir = nb_cfg.TRIAL_MANIFESTS_DIR
+
+    else:
+        logs_dir = LOGS_DIR
+        runs_dir = RUNS_DIR
+        output_dir = OUTPUT_DIR
+        manifests_dir = MANIFESTS_DIR
+
+    flow_dirs = {"runs_dir": runs_dir, "output_dir": output_dir, "manifests_dir": manifests_dir}
+
+    # trust boundary check for pipeline: ensure the directories exist (trial dirs are
+    # created if missing)
+    all_dirs = [logs_dir, *flow_dirs.values()]
+    for d in all_dirs:
+        if is_trial:
+            d.mkdir(parents=True, exist_ok=True)  # Ensure trial dirs exist
+        elif not d.is_dir(): # if real run, raise error if any dir is missing
+            raise FileNotFoundError(f"Run folder missing: {d}")
+
+    return logs_dir, flow_dirs
+
+
+def add_generation_args(parser: argparse.ArgumentParser) -> None:
+    """
+    Add the generation arguments shared by every CLI that runs generation.
+
+    Used by the generation pass and the pipeline orchestrator so both accept
+    the same options with the same choices and help text. Defined once here
+    so the two CLIs cannot drift apart.
+
+    Adds: --books (required), --chapters, --tasks, --limit, --batch-size.
+
+    Not included: --trial and any module-specific options. Each main() adds
+    those itself, along with its own description and epilog.
+
+    Args:
+        parser: the caller's parser; arguments are added to it in place.
+    """
+    # 1. Add the '--tasks' argument
+    # For selective GENERATION_STRATEGY runs instead of full execution
+    parser.add_argument(
+        "--tasks",
+        nargs="+", # Accepts 1 or more values
+        choices=[c["task_name"] for c in GENERATION_STRATEGY],
+        help="List of specific tasks to run (e.g. 'MCQ_Generation'). Default is ALL.",
+        default=None
+    )
+    # 2. limit number of chapters (e.g 1 for demo mode)
+    parser.add_argument("--limit", type=int, help="Limit number of chapters (for testing).")
+
+    # 3. select a specific book(s) to use
+    parser.add_argument(
+        "--books",
+        nargs="+",
+        choices=["BOOK_3", "BOOK_4", "BOOK_7"], # Constrain inputs
+        required=True,
+        help="Specific books to process. REQUIRED (e.g. --books BOOK_3)."
+    )
+
+    # 4. Select specific chapters
+    parser.add_argument(
+        "--chapters",
+        nargs="+",
+        type=int,
+        help="Specific chapter numbers to run (e.g. 1 5 10). Default are all chapters in book.",
+        default=None
+    )
+    # 5. Number of chapters to batch together in a single API call (default is 2)
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=2,
+        help="Chapters per API call. Default: 2 (Proven). Max Rec: 4."
+    )
+
+
+def run_cli(main_fn: Callable[[], int]) -> NoReturn:
+    """
+    Run a CLI main function and end the process with the right exit code.
+
+    The outermost layer of every CLI entry point: however main_fn ends,
+    it becomes an exit code the shell or CI can act on.
+
+    | How main_fn ends        | Exit code                | Logged as                  |
+    |-------------------------|--------------------------|----------------------------|
+    | returns normally        | main_fn's return value   | (main_fn logs its own run) |
+    | Ctrl+C                  | 130                      | warning, one line          |
+    | any other exception     | 1                        | error, with full traceback |
+    | argparse --help / error | 0 / 2                    | (argparse prints it)       |
+
+    SystemExit (argparse --help and usage errors) is not caught: it passes
+    through with argparse's own code.
+
+    Crashes before start_run go to the console only; there is no run
+    (no run_id, no log file) to record them in.
+
+    Args:
+        main_fn: takes no arguments and returns an exit code.
+
+    Usage:
+        if __name__ == "__main__":
+            run_cli(main)
+    """
+
+    try:
+        exit_code = main_fn()
+
+    except KeyboardInterrupt:
+        # This catches Ctrl+C
+        # TODO Consider: can call a cleanup function e.g., save_partial_results()
+        logger = logging.getLogger("prefect")
+        logger.warning("⏹️ Run interrupted (Ctrl+C): output may be incomplete.")
+        sys.exit(EXIT_INTERRUPTED) # Standard exit code for Script Terminated by Ctrl-C
+
+    except Exception:  # pylint: disable=broad-exception-caught
+        # This catches crashes
+        logger = logging.getLogger("prefect")
+        logger.exception("💥 Run crashed")
+        sys.exit(EXIT_CRASH)
+
+    sys.exit(exit_code)
 
 
 def start_run(is_trial: bool, logs_dir: Path) -> tuple[str, Path]:
@@ -2317,43 +2500,10 @@ if __name__ == "__main__":
     # 1. Setup the Argument Parser
     parser = argparse.ArgumentParser(description="Run the Harry Potter Generation Pass.")
 
-    # 2. Add the '--tasks' argument
-    # For selective GENERATION_STRATEGY runs insted of full execution
-    parser.add_argument(
-        "--tasks", 
-        nargs="+", # Accepts 1 or more values
-        choices=[c["task_name"] for c in GENERATION_STRATEGY],
-        help="List of specific tasks to run (e.g. 'MCQ_Generation'). Default is ALL.",
-        default=None
-    )
-    # limit number of chapters (e.g 1 for demo mode)
-    parser.add_argument("--limit", type=int, help="Limit number of chapters (for testing).")
-
-    # select a specific book(s) to use
-    parser.add_argument(
-        "--books",
-        nargs="+", 
-        choices=["BOOK_3", "BOOK_4", "BOOK_7"], # Constrain inputs
-        required=True, 
-        help="Specific books to process. REQUIRED (e.g. --books BOOK_3)."
-    )
-
-    #Select specific chapters
-    parser.add_argument(
-        "--chapters",
-        nargs="+",
-        type=int,
-        help="Specific chapter numbers to run (e.g. 1 5 10). Default are all chapters in book.",
-        default=None
-    )
-
-    parser.add_argument(
-        "--batch-size", 
-        type=int, 
-        default=2,
-        help="Chapters per API call. Default: 2 (Proven). Max Rec: 4."
-    )
-
+    # 2. Add parser arguments
+    # 2.1. Common generation arguments (task, book, chapter, batch size)
+    add_generation_args(parser)
+    # 2.2 Trial mode argument: write to disposable tree instead of the real dirs
     parser.add_argument(
         "--trial",
         action="store_true",

@@ -6,7 +6,7 @@ Automated Question Generation Pipeline using PREFECT: Main Orchestrator
 This module orchestrates the end-to-end flow of generating trivia questions and enriching
 them with multiple LLM passes.
 
-EXIT CODES (also shown by --help; defined in EXIT_CODES_HELP):
+EXIT CODES (also shown by --help; defined in generate_questions.EXIT_CODES_HELP):
     0 SUCCESS · 1 crash · 2 bad arguments · 3 PARTIAL · 4 FAILED · 130 Ctrl+C
     Anything but 0 means "stop and look": PARTIAL and FAILED wait for a person
     (move to validation, halt, or re-run).
@@ -31,6 +31,7 @@ from scripts.pipelines.generate_questions.generate_questions import (PassResult,
                                                                      generation_pass,
                                                                      RUNS_DIR, OUTPUT_DIR, MANIFESTS_DIR,
                                                                      LLM_PASS_GEN,
+                                                                     EXIT_CODES_HELP,
                                                                      )
 from scripts.pipelines.generate_questions.enrich_questions import enrichment_pass
 
@@ -43,17 +44,6 @@ LEX_PASS_NAME = LEX_CONFIG["llm_pass"]
 SEMANTIC_PASS_NAME = SEMANTIC_CONFIG["llm_pass"]
 
 SEVERITY = (PassStatus.SUCCESS, PassStatus.PARTIAL, PassStatus.FAILED)
-
-# TODO: For the main() entry point: add the run's exit codes and their meaning (shown by --help)
-EXIT_CODES_HELP = """\
-Exit codes:
-  0    SUCCESS  every pass did what it planned; safe to continue automatically
-  1    crash    an unexpected exception (see the traceback in the log)
-  2    usage    bad command-line arguments (argparse)
-  3    PARTIAL  questions produced, but a pass fell short; a person decides next
-  4    FAILED   the run completed, but produced nothing to validate
-  130  stopped  interrupted with Ctrl+C
-"""
 
 
 ## Dataclasses and Helpers

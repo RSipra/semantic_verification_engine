@@ -4,6 +4,8 @@ Tests for scripts/pipelines/generate_questions/generate_questions.py.
 - get_chapters: reads the given folder, filters by chapter number
 - process_and_save_response: lineage stamping (ADR-P2-027)
 - the flow: happy path and every failure branch, with the API faked
+- run-level helpers: resolve_run_dirs (trial creates, real checks), add_generation_args,
+  run_cli (exit code for each way main can end)
 
 Flow tests run the REAL `generation_pass` with the outside world replaced:
 invented chapter files in tmp_path, preflight returning a result for those files (preflight
@@ -13,8 +15,10 @@ returning a crafted response. All artifacts go to tmp_path.
 Replaces scratch_test_generation_branches.py (scenarios 1-9).
 """
 # pylint: disable=missing-function-docstring   # test names describe the check
+import argparse
 import json 
 import logging
+import re
 import time as _real_time
 from types import SimpleNamespace as NS
 
@@ -382,3 +386,140 @@ def test_start_run_mints_id_and_attaches_file_logging(tmp_path):
             if handler not in before:
                 prefect_logger.removeHandler(handler)
                 handler.close()
+
+
+# =====================================================================================
+# Run-level helpers: resolve_run_dirs, add_generation_args, run_cli
+# =====================================================================================
+FLOW_DIR_KEYS = {"runs_dir", "output_dir", "manifests_dir"}
+
+
+@pytest.fixture
+def fake_dirs(tmp_path, monkeypatch):
+    """Point the trial and real folder constants at tmp_path. Real folders are NOT created."""
+    trial = {name: tmp_path / "trial" / name for name in ("logs", "runs", "output", "manifests")}
+    real = {name: tmp_path / "real" / name for name in ("logs", "runs", "output", "manifests")}
+    monkeypatch.setattr(gen.nb_cfg, "TRIAL_LOGS_DIR", trial["logs"])
+    monkeypatch.setattr(gen.nb_cfg, "TRIAL_RUNS_DIR", trial["runs"])
+    monkeypatch.setattr(gen.nb_cfg, "TRIAL_GENERATED_QUESTIONS_DIR", trial["output"])
+    monkeypatch.setattr(gen.nb_cfg, "TRIAL_MANIFESTS_DIR", trial["manifests"])
+    monkeypatch.setattr(gen, "LOGS_DIR", real["logs"])
+    monkeypatch.setattr(gen, "RUNS_DIR", real["runs"])
+    monkeypatch.setattr(gen, "OUTPUT_DIR", real["output"])
+    monkeypatch.setattr(gen, "MANIFESTS_DIR", real["manifests"])
+    return NS(trial=trial, real=real)
+
+
+def test_resolve_run_dirs_trial_creates_folders(fake_dirs):
+    logs_dir, flow_dirs = gen.resolve_run_dirs(is_trial=True)
+
+    assert logs_dir == fake_dirs.trial["logs"]
+    assert set(flow_dirs) == FLOW_DIR_KEYS              # keys match the flows' parameters
+    assert flow_dirs["runs_dir"] == fake_dirs.trial["runs"]
+    assert all(d.is_dir() for d in fake_dirs.trial.values())   # all four created
+
+
+def test_resolve_run_dirs_real_returns_existing_folders(fake_dirs):
+    for d in fake_dirs.real.values():
+        d.mkdir(parents=True)
+
+    logs_dir, flow_dirs = gen.resolve_run_dirs(is_trial=False)
+
+    assert logs_dir == fake_dirs.real["logs"]
+    assert flow_dirs == {"runs_dir": fake_dirs.real["runs"],
+                         "output_dir": fake_dirs.real["output"],
+                         "manifests_dir": fake_dirs.real["manifests"]}
+
+
+def test_resolve_run_dirs_real_missing_folder_raises_and_creates_nothing(fake_dirs):
+    for name in ("logs", "runs", "manifests"):          # "output" left missing
+        fake_dirs.real[name].mkdir(parents=True)
+
+    with pytest.raises(FileNotFoundError, match=re.escape(str(fake_dirs.real["output"]))):
+        gen.resolve_run_dirs(is_trial=False)
+    assert not fake_dirs.real["output"].exists()        # fail fast: not created behind your back
+
+
+def make_parser():
+    parser = argparse.ArgumentParser()
+    gen.add_generation_args(parser)
+    return parser
+
+
+def test_add_generation_args_defaults():
+    args = make_parser().parse_args(["--books", "BOOK_3"])
+    assert args.books == ["BOOK_3"]
+    assert args.tasks is None and args.chapters is None and args.limit is None
+    assert args.batch_size == 2
+
+
+@pytest.mark.parametrize("argv, code", [
+    (["--help"], 0),                    # help printed, success
+    ([], 2),                            # --books missing: usage error
+    (["--books", "BOOK_9"], 2),         # not an allowed choice
+])
+def test_argparse_exits_pass_through_run_cli(argv, code):
+    def main():
+        make_parser().parse_args(argv)
+        return gen.EXIT_SUCCESS
+
+    with pytest.raises(SystemExit) as exc:
+        gen.run_cli(main)
+    assert exc.value.code == code       # argparse's own code, not turned into a crash (1)
+
+
+class _RecordList(logging.Handler):
+    """Minimal handler that keeps every record it receives."""
+    def __init__(self):
+        super().__init__(level=logging.DEBUG)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+
+@pytest.fixture
+def prefect_records():
+    """Records logged on the "prefect" logger during the test.
+
+    Uses its own handler rather than caplog: caplog swaps its handler between the
+    setup and call phases, so a handler grabbed in a fixture misses the test's logs.
+    """
+    prefect_logger = logging.getLogger("prefect")
+    handler = _RecordList()
+    prefect_logger.addHandler(handler)
+    try:
+        yield handler.records
+    finally:
+        prefect_logger.removeHandler(handler)
+
+
+@pytest.mark.parametrize("code", [gen.EXIT_SUCCESS, gen.EXIT_PARTIAL, gen.EXIT_FAILED])
+def test_run_cli_exits_with_main_return_code(code, prefect_records):
+    with pytest.raises(SystemExit) as exc:
+        gen.run_cli(lambda: code)
+    assert exc.value.code == code
+    assert prefect_records == []        # a normal return logs nothing extra
+
+
+def test_run_cli_ctrl_c_exits_130_with_a_warning(prefect_records):
+    def main():
+        raise KeyboardInterrupt
+
+    with pytest.raises(SystemExit) as exc:
+        gen.run_cli(main)
+    assert exc.value.code == gen.EXIT_INTERRUPTED == 130
+    assert [r.levelno for r in prefect_records] == [logging.WARNING]
+
+
+def test_run_cli_crash_exits_1_and_logs_the_traceback(prefect_records):
+    def main():
+        raise ValueError("invented failure")
+
+    with pytest.raises(SystemExit) as exc:
+        gen.run_cli(main)
+    assert exc.value.code == gen.EXIT_CRASH == 1
+    [record] = prefect_records
+    assert record.levelno == logging.ERROR
+    assert record.exc_info is not None                  # traceback attached (logger.exception)
+    assert record.exc_info[0] is ValueError
