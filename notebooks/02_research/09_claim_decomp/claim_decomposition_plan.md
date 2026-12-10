@@ -363,6 +363,29 @@ per answer. Written as clean functions: they can move into the real pass as its 
   | Grounding | claims ↔ source chapter | True according to the source? | Validation pipeline |
   | Grading | claims ↔ player answer | Did the player cover them? | Evaluator (runtime) |
 
+- Design notes (Dec 2026), for Gate 4 if it is reached: *[SVE]*
+  - **Enrichment, not repair.** The pass adds claims and never overwrites the reference
+    answer. If it finds a bad answer it records a reason code and the record goes back;
+    it does not fix it. Reason codes: `reshaped` (correct but badly shaped answer),
+    `quarantined` (incomplete or wrong), `question_flagged` (ambiguous question, several
+    valid answer sets).
+  - **The decomposition-quality check builds on the RAG triad.** It runs only when the triad
+    passes, so the answer is already trusted and the main thing to prove is claims ≡ answer
+    (nothing added, nothing dropped). Failure attribution: triad fails → generation;
+    only this check fails → the claims are rejected, not the question.
+  - **Cheap checks first, but as tripwires, not validators:** count against a number stated
+    in the question ("name the three…"), an atomicity heuristic (false positives on names
+    like "Fred and George"), each claim matched to the source passage; the LLM equivalence
+    check is the real validator. On the book run, keep a deterministic check only if it
+    fires and agrees with the LLM verdict.
+  - Legacy questions have no `source_quote`, so claim-to-source matching applies to
+    synthetic questions only.
+  - **Generation prompt:** no vague "answers should be decomposable" instruction, and no
+    prompt change mid book run. If decomposition moves into generation later, it becomes a
+    schema field with a definition and examples, decided from the reason-code counts.
+  - Whether claims are required or optional in Silver is an ADR candidate: required costs
+    yield on multipart questions; optional means two matching paths at runtime.
+
 ## A.6 Downstream consequences
 Partial-credit scoring; evaluator routing change; schema field for claims.
 
