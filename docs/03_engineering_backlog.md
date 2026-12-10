@@ -3,9 +3,9 @@
 ## Now / Next
 1. Pipeline orchestrator, full chain only (§8; pending design change #4) — in progress
 2. First full book run, through the orchestrator
-3. Claim decomposition (E6): Gate 0, on the book run's data (§8)
-4. FastAPI service layer + architecture diagram + README (§3, §13)
-5. Validate main in a container build (§10)
+3. Hiring signal: CI on main, README (+ architecture diagram) and GitHub profile (§13; Execution plan, Sprint 2.5)
+4. Narrow model fix, minimal FastAPI on the VM, deploy from main (§3, §10; Execution plan, Sprint 2.5)
+5. ⏸ Deliberate pause. After it: model contract stage (2.6), validation pipeline v0 (2.7), claim decomposition E6 (2.8), stateless runtime + Cloud Run (2.9)
 ---
 
 ## 1. Testing

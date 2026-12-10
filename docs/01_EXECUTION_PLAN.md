@@ -303,6 +303,144 @@ Phase 2 is **DONE** when:
 
 ---
 
+# 🔹 Phase 2 (continued) — Production Pipelines [current]
+
+## Phase Goal
+> Rebuild the tracer's offline steps as repeatable pipelines (generation → enrichment → validation) that produce a full-book Silver / Gold dataset.
+
+## Workflow
+Generation pipeline → first full book run → hiring signal + startup fix → **deliberate pause** → model contract stage → validation pipeline v0 → claim decomposition (gated) → stateless runtime + Cloud Run
+
+Day-to-day tasks for in-progress work live in the engineering backlog (§8). This section holds the sprint order and exit criteria.
+
+## Sprint 2.4 — Generation Pipeline + First Full Book Run [in progress]
+
+### Exit Criteria (Non-Negotiable)
+- Orchestrator runs the full chain (generation → lex → semantic) — backlog §8, "Before the first book run"
+- Drift check done before the run
+- First full book run complete; yield recorded per chapter and question type; a person decides: move to validation, halt, or re-run
+
+---
+
+## Sprint 2.5 — Hiring Signal + Startup Fix (Pause Point) [next]
+**Sprint Type:** Delivery / Close-out
+
+### Objective
+Make the repo legible to a time-boxed reviewer and remove the ~63 s per-connection startup (ADR-P2-017 evidence), then pause the project deliberately.
+
+### Scope
+1. **Hiring signal**
+   - CI on `main`: install, import smoke test, the suites that pass today; badge in the README
+   - README evidence-first restructure + honest status line; GitHub profile update
+2. **Narrow model fix** — `main` must load its runtime dataset
+   - Cause: since `3f7aac6`, `GenPipelineMetadata` is the root of every tier, so Gold / runtime models require six generation-run fields (`generation_model`, `generation_pipeline_id`, `generation_strategy_version`, `timestamp`, `lex_enrich_prompt_version`, `semantic_enrich_prompt_version`) that the runtime parquet does not have. Legacy records can never have them.
+   - Fix direction (decide first): runtime tiers stop inheriting the generation metadata (matches "Gold = projection without metadata"), or the fields become optional by source
+   - Real-data test: `tests/fixtures/validated_runtime_df_sample.parquet` validates against the runtime models
+3. **Minimal FastAPI on the VM** (ADR-P2-017 amendment, Dec 2026)
+   - One long-running service loads the ML stack, dataset and LLM client once and exposes `/evaluate`
+   - The CLI stays under gotty as a thin client: no eager ML imports, evaluation over HTTP
+   - Check first: the CLI's import time with the ML stack removed is small
+4. **Deploy from `main`**; retire the tracer snapshot image once proven
+
+### Explicitly Out of Scope
+- ADR-P2-018 (stateless controller, server-side rendering) and the Cloud Run move — concurrency is not a constraint at current traffic
+- Validation pipeline v0, full model contract tests, claim decomposition
+
+### Exit Criteria (Non-Negotiable)
+- Green CI badge on `main`
+- The live demo runs from `main`
+- Startup measured before / after (cold and second connection) and stated in the README
+- README status line: paused at this sprint, resumes at Sprint 2.6
+
+> *This sprint ends at a deliberate pause: the system runs from `main`, and the next steps are written down.*
+
+---
+
+## ⏸ Deliberate Pause
+Work resumes at Sprint 2.6. Sprints 2.6–2.9 are planned, not scheduled.
+
+---
+
+## Sprint 2.6 — Model Contract Stage [after pause]
+**Sprint Type:** Foundation / Testing
+
+### Objective
+Test the tier models before building the validation pipeline on them. The validation pipeline promotes records Bronze → Silver → Gold, so it is only as reliable as the contracts it enforces. With untested contracts, a validation failure can't be traced to its cause: pipeline logic or a DTO rule.
+
+### Scope
+Tests go in `tests/core/test_models.py` (the runtime real-data test from Sprint 2.5 already lives there).
+
+1. **Source contract tests** (source-conditional validators on `DraftQuestion` and `SilverStandard`):
+   - Synthetic missing `source_quote`, `source_reference` or `syn_id` → fails
+   - Legacy missing `original_question_id` → fails
+   - Legacy with `source_quote = None` → passes
+   - Unknown `question_source` value → fails (`QuestionSource` enum)
+   - Silver: synthetic requires the RAG-triad fields, legacy requires the enrichment-audit fields; a record with neither judge prompt version → fails
+2. **Real-data fixture for Silver:** a small Silver sample (from DVC)
+3. **Tier transition tests:**
+   - Bronze → Silver: `VALIDATION_REGISTRY` routes each (source, tier, question type) to the right model; valid records are admitted, each contract violation is rejected
+   - Silver → Gold: the projection drops metadata and keeps the question / answer / variations / embeddings intact, for both sources
+   - `verify_master_id` rejects a tampered `master_id`
+
+### Open questions
+- Should a legacy record that carries a `source_quote` fail, so the legacy contract is strict in both directions?
+
+### Explicitly Out of Scope
+- Collapsing `LegacyStandard` / `SyntheticStandard` and renaming `BaseQuestion` (`models.py` TODOs) — with the validation pipeline refactor (Sprint 2.7)
+- Test suite cleanup beyond what blocks these tests (backlog §1)
+
+### Exit Criteria (Non-Negotiable)
+- Source contract tests pass for legacy and synthetic
+- Bronze → Silver and Silver → Gold transition tests pass
+
+> *This sprint proves the contracts the validation pipeline will enforce — not the pipeline itself.*
+
+---
+
+## Sprint 2.7 — Validation Pipeline v0 [after pause]
+
+### Objective
+Promote Bronze → Silver. Silver means every validation step passed and the record is runtime-ready; Gold is the lean runtime projection, without metadata.
+
+### Design decisions carried in (Dec 2026)
+- **Filter, don't repair:** failed records are rejected, never fixed (as in 2.1.3 / 2.2.2). Generation is cheap; re-running a chapter is the recovery path. Silver favours precision over yield.
+- **Bronze keeps everything** produced by generation + enrichment; validation is the only filter, so Silver can be rebuilt from Bronze.
+- **Semantic deduplication runs before the LLM judge** (fewer API calls):
+  - Intra-batch: across question types (same trivia kernel and answer from the same chapters); survivor rule EX > MCQ > FR
+  - Inter-batch: against canonical records already in Silver
+- **Sources:** legacy seeds Silver once; synthetic runs are the default after. Each source keeps its own validation requirements (legacy: manual Phase-1 check + enrichment-audit judge, `source_quote` stays None; synthetic: RAG triad), as in `SilverStandard`.
+- **Direction:** validation steps reuse the generation pipeline's pass machinery (call / parse layer, Prefect, DTOs), with their own judge prompts. A validation pass writes a verdict and never edits content; it retries failed calls, never failed checks.
+- **Every rejection is logged** with its stage and reason code (including `duplicate_of: <id>` for dedup drops, kept separate from quality failures; clusters lost because the EX survivor failed are counted on their own).
+
+### Open decisions (settle while building)
+- Dedup unit: question text alone (2.1.4 policy) or question + answer — similar questions with different answers are not duplicates
+- Incremental runs: intra-batch then inter-batch (current) or inter-batch first
+- Existing Silver record vs type priority, when a new EX kernel matches an existing FR or legacy record (affects targeted rebalancing runs). ADR candidate: hard to undo once sessions reference Silver ids
+- Seed legacy and the first synthetic run as one joint batch, so type priority applies instead of "existing record wins"
+- Re-runs: whether to dedup against previously rejected kernels; cap re-runs per chapter (a rising duplicate rate means the chapter is saturated)
+- Provenance stamp in Silver (`validation_run_id`, judge version), so a judge change shows which records to re-validate
+
+### Exit Criteria (Non-Negotiable)
+- Validation runs over the book run's Bronze and writes Silver plus a rejection log
+- Yield reported overall and by chapter, question type and source, with rejection counts by stage and reason
+- Rebuilding Silver from the same Bronze gives the same survivors
+- The Gold projection loads cleanly via the runtime loader
+
+---
+
+## Sprint 2.8 — Claim Decomposition (E6) [gated, after pause]
+- Runs as the gates in `notebooks/02_research/09_claim_decomp/claim_decomposition_plan.md`; Gate 0 uses the book run's output, and any failed gate ends the work.
+- If Gate 4 builds the pass: an enrichment pass that adds answer parts and never rewrites the answer, plus a validation check that the parts match the validated answer (design notes: plan Appendix A.5).
+- Decide whether answer parts are required or optional in Silver (ADR candidate).
+
+---
+
+## Sprint 2.9 — Stateless Runtime + Cloud Run [after pause, traffic-driven]
+- ADR-P2-018 (stateless controller, `GameSession`, server-side rendering), then the Cloud Run move (ADR-P2-017)
+- Start when traffic makes concurrency or idle cost a real constraint; one change at a time so startup gains stay attributable
+
+---
+
 # 🔹 Phase 3 — Runtime Intelligence Demo (MVP) [pending]
 
 ## Phase Goal
@@ -429,5 +567,8 @@ Refine upstream generation only if demanded by Context Refinery improvements.
 | FastAPI deferred | Only justified by scale/time |
 | Demo before polish | Architecture must earn optimization |
 | DS polish postponed | Needs downstream demand |
+| Validation rejects, never repairs | Generation is cheap; Silver favours precision over yield |
+| Models tested before the validation pipeline | The gate is only as reliable as the contracts it enforces |
+| Minimal FastAPI on the VM before Cloud Run | Startup is the only active driver at current traffic (ADR-P2-017 amendment) |
 
 ---
