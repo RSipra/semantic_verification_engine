@@ -208,6 +208,7 @@ The repo is structured for progressive discovery. Start with the README and demo
     - Runtime → Generation → Validation → Context Enrichment with Runtime handoff
 4. **[Design Doc & ADRs](docs/00_DESIGN_DOC_AND_ARCHITECTURE.md)**: full 
    architecture specification, trade-off rationale, and decision records
+   ([docs index](docs/README.md) explains which docs are records and which are working trackers)
 5. **[Research Notebooks](/notebooks/02_research/)**: EDA, semantic deduplication, 
    SBERT analysis, prompt engineering experiments *(DS / NLP path)*
 6. **[Pipeline Scripts](/scripts/pipelines/generate_questions/) + [Game Source](/src)** 

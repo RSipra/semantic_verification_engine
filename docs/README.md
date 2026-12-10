@@ -13,6 +13,9 @@ Design records for the Semantic Verification Engine (SVE): what was decided, why
 | [adrs/ADR_SCOPE_MAP.md](adrs/ADR_SCOPE_MAP.md) | Which code each ADR governs (the single source for ADR scope) |
 | [archive/](archive/) | Superseded Phase 1 material, kept for history |
 
+> **Working trackers** (updated continuously during active development, often in the same commit as the code): execution plan, engineering backlog, pending design changes.
+> **Records** (change only when a decision changes): design doc, ADRs, ADR scope map.
+
 ---
 
 ## Why the docs are this detailed
