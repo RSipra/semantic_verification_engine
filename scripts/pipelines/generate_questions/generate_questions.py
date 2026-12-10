@@ -12,19 +12,19 @@ KEY COMPONENTS:
       (GENERATION_STRATEGY), e.g. a larger model for EX/MCQ and a lighter one for FR.
       Currently all types use the same model.
     - Prefect orchestration (Retries, Logging, Artifacts)
-    - Lineage tracking: Generates Manifests (intent), Prefect logs (progress), 
+    - Lineage tracking: Generates Manifests (intent), Prefect logs (progress),
       and Receipts (results).
-    - Flexible Execution Modes: Supports *Standard* (Full), *Pilot* (Partial), 
+    - Flexible Execution Modes: Supports *Standard* (Full), *Pilot* (Partial),
       *Demo (1-Chapter)*, and *Thematic* (cross-book) runs via CLI arguments
       and in notebook.
-    - Extensible architecture: Designed for horizontal scaling; 
-      configuration-driven strategy allows for easy adaptation to parallel model 
-      execution (swimlanes to run multiple models at once, Pro / Flash) in 
+    - Extensible architecture: Designed for horizontal scaling;
+      configuration-driven strategy allows for easy adaptation to parallel model
+      execution (swimlanes to run multiple models at once, Pro / Flash) in
       future iterations.
-    - Scalable cost model: Designed for the Free Tier with built-in "throttles" 
-      (rate limiting, batching) that can be instantly lifted via config for 
-      high-throughput Pay-As-You-Go execution.  
- 
+    - Scalable cost model: Designed for the Free Tier with built-in "throttles"
+      (rate limiting, batching) that can be instantly lifted via config for
+      high-throughput Pay-As-You-Go execution.
+
 PIPELINE ARCHITECTURE:
     1. **Initialization:** Setup Run IDs, Logging, preflight (certified corpus check,
     ADR-P2-026), and API connections. Saves the 'Manifest'.
@@ -32,13 +32,13 @@ PIPELINE ARCHITECTURE:
     3. **Chapter (Call) Loop:** Batches chapters, prepares prompts, and calls the API.
        - Includes 'circuit breaker' logic (stops after 5 consecutive failures).
        - Includes rate limiting logic (for Google Free-Tier utilization).
-    4. **Response output ETL & Validation:** parses JSON responses, validates safety, 
+    4. **Response output ETL & Validation:** parses JSON responses, validates safety,
        calculates granular token costs, and appends to JSONL.
-    5. **Reporting:** Generates a Markdown Dashboard Artifact and a final JSON Receipt. 
+    5. **Reporting:** Generates a Markdown Dashboard Artifact and a final JSON Receipt.
 
 USAGE:
     **Terminal (CLI):**
-    # 1. Standard Full Run: over all chapters of Books 3, 4, 7 
+    # 1. Standard Full Run: over all chapters of Books 3, 4, 7
     $ python -m scripts.pipelines.generate_questions.generate_questions --books BOOK_3 BOOK_4 BOOK_7
     # 2. Partial pilot: e.g.  Book 4, MCQ questions only, first 5 chapters
     $ python -m scripts.pipelines.generate_questions.generate_questions --books BOOK_4 --tasks MCQ_Generation --limit 5
@@ -46,8 +46,8 @@ USAGE:
     $ python -m scripts.pipelines.generate_questions.generate_questions --books BOOK_3 --chapters 15 16
     # 4. Demo: Book 3, chapter 1, Factual Recall questions (FR)
     $ python -m scripts.pipelines.generate_questions.generate_questions --books BOOK_3 --tasks FR_Generation --limit 1
-    # 5. Thematic run: using "Theme" dir / excerpt "{theme_prefix}_{descriptive_text}_{number}.txt" 
-    #    with batch size being the excerpts to be used within the same API call 
+    # 5. Thematic run: using "Theme" dir / excerpt "{theme_prefix}_{descriptive_text}_{number}.txt"
+    #    with batch size being the excerpts to be used within the same API call
     #    NOTE: Book.THEME_DOBBY will need to defined in Book Enum
     #          currently refused by preflight (no certified theme record yet; see ADR-P2-026)
     $ python -m scripts.pipelines.generate_questions.generate_questions --books THEME_DOBBY --batch-size 10
@@ -106,8 +106,8 @@ Three levels, from "stop everything" to "keep going and record it":
     The stop is recorded in the receipt's strategy_stops, with the chapters never attempted,
     and the pass status becomes PARTIAL.
     Accounting: per call, generated = written + rejected is checked; the receipt's saved
-    totals are cross-checked against the flow's runtime totals at closeout.   
-  
+    totals are cross-checked against the flow's runtime totals at closeout.
+
 -----------------------------------------------------------------------------------
 BEST PRACTICES & CONSTRAINTS:
 
@@ -118,14 +118,14 @@ BEST PRACTICES & CONSTRAINTS:
     * *Safe:* Run the command twice, once for each book.
 
 2.  **Thematic / Cross-Source Generation:**
-    To generate questions that require connecting dots across multiple books (e.g., 
+    To generate questions that require connecting dots across multiple books (e.g.,
     "Dobby's Arc"), do not try to cherry-pick chapters via CLI arguments.
     * **Methodology:** Create a "Thematic Book" folder (e.g., `data/06_books/theme_dobby/`)
-        containing text files with standardized naming 
+        containing text files with standardized naming
         "{theme_prefix}_{descriptive_text}_{number}.txt" of the relevant excerpts.
-    * **Context Window:** To allow the model to synthesize information across these excerpts, 
+    * **Context Window:** To allow the model to synthesize information across these excerpts,
         they must be sent in a **single API call**.
-    * **Execution:** Run with a `--batch-size` equal to the number of files 
+    * **Execution:** Run with a `--batch-size` equal to the number of files
         (e.g., `--batch-size 10`) so they are all loaded into one prompt context.
 ------------------------------------------------------------------------------------
 Author: Reema Sipra
@@ -133,12 +133,12 @@ Date: November 2025 (updated Nov 2026)
 
 Attribution:
     This pipeline architecture and strategy (key components listed such as model-per-task,
-    flexible execution modes) were designed by the author. 
-    The core generation logic was refactored from the author's original 
-    `run_experiments_v2.py` script. Implementation of the Prefect orchestration 
-    layer (Tasks, Flows, Artifacts) and specific logging patterns were developed 
-    with collaborative assistance from LLM tools (Gemini 3 Pro). The AI acted as a pair 
-    programmer for code refinement, troubleshooting complex logic, and iterative 
+    flexible execution modes) were designed by the author.
+    The core generation logic was refactored from the author's original
+    `run_experiments_v2.py` script. Implementation of the Prefect orchestration
+    layer (Tasks, Flows, Artifacts) and specific logging patterns were developed
+    with collaborative assistance from LLM tools (Gemini 3 Pro). The AI acted as a pair
+    programmer for code refinement, troubleshooting complex logic, and iterative
     design of MLOps best practices.
 -----------------------------------------------------------------------------------
 """
@@ -264,7 +264,7 @@ def short_uuid(n=8) -> str:
 
     Returns:
         str: A random hexadecimal string of length `n` (e.g., "a1b2c3d4").
-    """    
+    """
     return uuid.uuid4().hex[:n]
 
 def build_run_artifact_path(directory: Path, run_id: str, llm_pass: str, kind: str) -> Path:
@@ -275,10 +275,10 @@ def build_run_artifact_path(directory: Path, run_id: str, llm_pass: str, kind: s
     manifest, calls log, receipt and checkpoints sort together, and all passes
     of a run are found by globbing the run_id. Both pipelines call this, so the
     convention cannot drift between them.
-    
+
     Callers pass their own `llm_pass` — shared helpers must never hardcode one,
     or a pass will write over another's artifacts
-    
+
     Note: not used for generation's question checkpoints. Those are keyed by
     question type and chapter — three question types run inside the single
     generation pass — so `{run_id}_generation` does not distinguish them, and
@@ -300,15 +300,15 @@ def append_jsonl(entry: dict | BaseModel, file_path: Path) -> None:
     Used for artifacts that accumulate during a run (call entries, quarantine)
     so that a run interrupted partway still leaves what it produced
     on disk.
-    
+
     Accepts a model or a plain dict. Dumping here rather than at the call site
     keeps the serialisation options in one place, so they cannot drift between
     callers
-    
+
     For DTO batches written whole, see `write_jsonl_checkpoint`.
     """
     if isinstance(entry, BaseModel):
-        # mode="json" so enums serialise to their value (so "QuestionType.FR" 
+        # mode="json" so enums serialise to their value (so "QuestionType.FR"
         # is written as "FR".
         # All fields are written, including optional ones set to None, so a missing
         # key means the entry's shape lacks that field.
@@ -318,7 +318,7 @@ def append_jsonl(entry: dict | BaseModel, file_path: Path) -> None:
 
 # helper to create quarantine entry for a failed record for logging
 # chars of raw response kept in a quarantine entry sliced from start and end plus the truncation marker
-RAW_RESPONSE_EDGE_CHAR_CAP = 1000   
+RAW_RESPONSE_EDGE_CHAR_CAP = 1000
 def build_quarantine_entry(run_id: str,
                            question_type: QuestionType,
                            call_id: str,
@@ -330,20 +330,20 @@ def build_quarantine_entry(run_id: str,
                            record_ids: list[str]|None = None,
                            ) -> QuarantineEntry:
     """ Build quarantine entry record for troubleshooting"""
-    
+
     # empty response -> no truncation flag
     if raw_record is None:
         record = raw_record
         raw_record_truncated = None
-    # truncate long str response (unparsable) 
+    # truncate long str response (unparsable)
     elif isinstance(raw_record, str) and len(raw_record)>RAW_RESPONSE_EDGE_CHAR_CAP*2:
         record = raw_record[:RAW_RESPONSE_EDGE_CHAR_CAP] + "\n...[truncated]...\n" + raw_record[-RAW_RESPONSE_EDGE_CHAR_CAP:]
         raw_record_truncated = True
     #  dict or short str
-    else: # write record  
+    else: # write record
         record = raw_record
-        raw_record_truncated = False   
-    
+        raw_record_truncated = False
+
     return QuarantineEntry(
         run_id = run_id,
         question_type = question_type,
@@ -360,7 +360,7 @@ def build_quarantine_entry(run_id: str,
 @task # filter for flexibility in case not planning to run all question types in GENERATION_TYPE (default is all)
 def filter_strategy(strategy: List[Dict], tasks_to_run: Optional[List[str]] = None) -> List[Dict]:
     """
-    Selects specific generation tasks to run. 
+    Selects specific generation tasks to run.
     If tasks_to_run is None or empty, returns the full strategy (Default).
     """
     logger = get_run_logger()
@@ -402,7 +402,7 @@ def configure_file_logging(run_id: str, logs_dir: Path) -> Path:
     """
     # Path setup: (run-scoped) the handler attaches to the process-wide
     # prefect logger, so one file captures every pass in this process
-    # log filename 
+    # log filename
     log_file = logs_dir / f"{run_id}.log"
 
     # Hook into the existing 'prefect' logger
@@ -530,7 +530,8 @@ def add_generation_args(parser: argparse.ArgumentParser) -> None:
         "--tasks",
         nargs="+", # Accepts 1 or more values
         choices=[c["task_name"] for c in GENERATION_STRATEGY],
-        help="List of specific tasks to run (e.g. 'MCQ_Generation'). Default is ALL.",
+        metavar="TASK",
+        help=f"One or more of: {', '.join(c['task_name'] for c in GENERATION_STRATEGY)}. Default is ALL.",
         default=None
     )
     # 2. limit number of chapters (e.g 1 for demo mode)
@@ -541,8 +542,9 @@ def add_generation_args(parser: argparse.ArgumentParser) -> None:
         "--books",
         nargs="+",
         choices=["BOOK_3", "BOOK_4", "BOOK_7"], # Constrain inputs
+        metavar="BOOK",
         required=True,
-        help="Specific books to process. REQUIRED (e.g. --books BOOK_3)."
+        help="Required. One or more of: BOOK_3, BOOK_4, BOOK_7."
     )
 
     # 4. Select specific chapters
@@ -550,6 +552,7 @@ def add_generation_args(parser: argparse.ArgumentParser) -> None:
         "--chapters",
         nargs="+",
         type=int,
+        metavar="N",
         help="Specific chapter numbers to run (e.g. 1 5 10). Default are all chapters in book.",
         default=None
     )
@@ -558,6 +561,7 @@ def add_generation_args(parser: argparse.ArgumentParser) -> None:
         "--batch-size",
         type=int,
         default=2,
+        metavar="BATCH_SIZE",
         help="Chapters per API call. Default: 2 (Proven). Max Rec: 4."
     )
 
@@ -637,6 +641,8 @@ def start_run(is_trial: bool, logs_dir: Path) -> tuple[str, Path]:
 
     return run_id, log_path
 
+## Tasks and helpers for gen flow
+
 @task  #configure the API
 def configure_api(config_path: Path) -> genai.Client:
     """
@@ -674,31 +680,31 @@ def configure_api(config_path: Path) -> genai.Client:
         raise ValueError("Error: GEMINI_API_KEY not found in the config file.")
 
     # 4: create gemini client instance: configure api and http request options
-    # HTTP_OPTIONS carries timeout + 503 retry policy 
+    # HTTP_OPTIONS carries timeout + 503 retry policy
     client = genai.Client(api_key=api_key, http_options=HTTP_OPTIONS)
     return client
 
-# select different dirs for book vs. thematic runs    
+# select different dirs for book vs. thematic runs
 def determine_target_folder(target_books: List[Book]) -> Path:
     """
     Selects the correct data subdirectory based on the target type.
     Logic:
-        - If ANY requested target contains "THEME" in its name, 
+        - If ANY requested target contains "THEME" in its name,
           we assume a Thematic Run and switch to the themes folder.
         - Otherwise, defaults to the standard books folder.
     Args:
-        target_books (List[Book]): A list of Book Enum members defining which 
-                      books to process (e.g., [Book.BOOK_3, Book.BOOK_4]).    
+        target_books (List[Book]): A list of Book Enum members defining which
+                      books to process (e.g., [Book.BOOK_3, Book.BOOK_4]).
     """
     # Check if any enum member is a Theme (e.g. Book.THEME_DOBBY)
     is_thematic = any("THEME" in b.name for b in target_books)
-    
+
     if is_thematic:
         return nb_cfg.THEMES_DIR
     return nb_cfg.BOOK_TEXT
 
 @task # get list of Paths for all the chapters for selected books ready for formatting the prompt template per run
-def get_chapters(target_books: list[Book], 
+def get_chapters(target_books: list[Book],
                  target_book_folder: Path,
                  chapter_filter: Optional[List[int]] = None,
                  chapter_limit: Optional[int] = None) -> List[Path]:
@@ -713,21 +719,21 @@ def get_chapters(target_books: list[Book],
     *Example:* Requesting chapters `[15, 16, 17]` with `limit=1` returns only `[15]`.
     This is useful for isolating and re-running specific chapters that failed
     without processing the whole book again."
-    
+
     **Critical Assumption (File Naming Contract):**
-    This task assumes all files in `target_book_folder` follow a strict naming 
-    convention generated by the `extract_hp_corpus' script. 
+    This task assumes all files in `target_book_folder` follow a strict naming
+    convention generated by the `extract_hp_corpus' script.
     - Format: `"{book.value}chapter_{NN}.txt"` (chapter number zero-padded to 2 digits)"`
     - Example: `prisoner_of_azkaban_chapter_01.txt`
-    
+
     The logic relies on `split('_')[-1]` to extract the chapter number for filtering/sorting.
     Files violating this format will be skipped or cause sorting errors.
-    
+
     Args:
-        target_books (List[Book]): A list of Book Enum members defining which 
+        target_books (List[Book]): A list of Book Enum members defining which
                                    books to process (e.g., [Book.BOOK_3, Book.BOOK_4]).
         target_book_folder (Path): Folder holding the source files (from determine_target_folder).
-        chapter_filter (List[int], optional): Allows for optional filtering of content by 
+        chapter_filter (List[int], optional): Allows for optional filtering of content by
                                   chapter number (e.g. [1, 5]).
         chapter_limit: Maximum number of chapters to return.
 
@@ -791,24 +797,24 @@ def save_run_manifest(run_id: str, pipeline_id: str, active_strategy: list,
                       manifests_dir: Path, corpus_id: str,
                       chapter_sha256: dict[str, str]) -> None:
     """
-    Saves the execution plan (*recipe*) before execution starts. This is to help distinguish 
-    between attempted runs (e.g aborted, crashed) vs. successful runs (with full reporting, 
+    Saves the execution plan (*recipe*) before execution starts. This is to help distinguish
+    between attempted runs (e.g aborted, crashed) vs. successful runs (with full reporting,
     artifacts)
-     
+
     Not written for a malformed invocation: a run with no strategy to execute
     fails before this point, since there is no plan to record.
-    
-    Full run-level traceability / reproducibility: 
+
+    Full run-level traceability / reproducibility:
         - run_manifest *here* (what was planned, written before execution)
         - questions jsonl (the DTOs produced, one record per line)
         - calls jsonl (one accounting line per API call)
         - run_receipt (summary of one LLM pass: settings, totals,
             status)
-    
+
     Args:
         run_id: The unique UUID for this pipeline execution.
         pipeline_id: The versioned identifier for this script logic (e.g., 'pipe_q_gen_v0').
-        active_strategy: The list of active (filtered if applicable) generation configs 
+        active_strategy: The list of active (filtered if applicable) generation configs
         (models, prompts) to be executed.
         target_books: The specific list of Book enums targeted in this run.
         chapters: The specific list of chapters file paths selected for this run.
@@ -832,9 +838,9 @@ def save_run_manifest(run_id: str, pipeline_id: str, active_strategy: list,
             "type": run_scope,
             "target_books": [b.name for b in target_books],
             "corpus_id": corpus_id,
-            "total_chapters": len(chapters), 
+            "total_chapters": len(chapters),
             "chapter_files": [p.name for p in chapters],
-            "chapter_sha256": chapter_sha256, 
+            "chapter_sha256": chapter_sha256,
         },
         "strategy": formatted_strategy
     }
@@ -860,7 +866,7 @@ def measure_template_tokens(client: genai.Client, model_name:str, prompt_path: P
     Not Prefect-cached (cache_policy=NO_CACHE): the client input can't be hashed
     into a cache key, and the count should always reflect the template file as
     it is now.
-    
+
     Args:
         client: configured genai.Client (from configure_api).
         model_name: model whose tokenizer to count with.
@@ -868,7 +874,7 @@ def measure_template_tokens(client: genai.Client, model_name:str, prompt_path: P
 
     Returns:
         int: template token count.
-    
+
     Raises:
         ValueError: if the template file is empty (a prompt problem, raised
             before any API call).
@@ -876,7 +882,7 @@ def measure_template_tokens(client: genai.Client, model_name:str, prompt_path: P
             response).
         Neither is caught by the flows: a setup failure stops the pass before
         any generation calls are made (no tokens spent), consistent with other
-        config errors.    
+        config errors.
     """
     # read the raw template (before formatting -> adding the chapter text, source_info etc)
     template_text = prompt_path.read_text(encoding="utf-8")
@@ -909,9 +915,9 @@ def chunk_list(chapter_list: list, batch_size: int):
 def prepare_prompt(chapter_path: List[Path], prompt_path:Path) -> str:
     """
     Reads a batch of chapter files and a prompt template to construct the final prompt.
-    
+
     It combines the text of two chapters (batching) and dynamically generates
-    the 'valid_source_list' based on the filenames provided. It can handle reading a 
+    the 'valid_source_list' based on the filenames provided. It can handle reading a
     single chapter as well.
 
     Args:
@@ -928,10 +934,10 @@ def prepare_prompt(chapter_path: List[Path], prompt_path:Path) -> str:
     #1. incase the prompt template is empty
     if not prompt_template or prompt_template.isspace():
         raise ValueError(f"Prompt template file is empty: {prompt_path.name}")
-    #2. if the prompt template doesn't have a placeholder for the chapters (source text)    
+    #2. if the prompt template doesn't have a placeholder for the chapters (source text)
     if "{source_text}" not in prompt_template:
         raise ValueError("Prompt template is missing the required '{source_text}' placeholder.")
-    #3. if the prompt template doesn't have a placeholder for the source info (references)    
+    #3. if the prompt template doesn't have a placeholder for the source info (references)
     if "{valid_source_list}" not in prompt_template:
         raise ValueError(
             f"Prompt template {prompt_path.name} is missing the required '{{valid_source_list}}' placeholder.")
@@ -950,18 +956,18 @@ def prepare_prompt(chapter_path: List[Path], prompt_path:Path) -> str:
         # extract the ref. from the chapter file name -> standardized as "Bookname_chapter_number"
         source_info.append(path.stem.replace("_", " ").title())
 
-    # prepare chapters and source_info into str format   
-    combined_text = "\n\n--- END OF CHAPTER ---\n\n".join(source_texts) 
-    formatted_options_str = "\n".join(f"- \"{option}\"" for option in source_info) 
+    # prepare chapters and source_info into str format
+    combined_text = "\n\n--- END OF CHAPTER ---\n\n".join(source_texts)
+    formatted_options_str = "\n".join(f"- \"{option}\"" for option in source_info)
 
     # asselmble and return the final prompt
     final_prompt = prompt_template.format(
         source_text=combined_text,
         valid_source_list=formatted_options_str
         )
-    return final_prompt      
+    return final_prompt
 
-# To handle the 429 error caused by time sliding window (exceeding RPM limit for free-tier) 
+# To handle the 429 error caused by time sliding window (exceeding RPM limit for free-tier)
 # -> pipeline retries with larger delays.
 @task(cache_policy=NO_CACHE, retries=3, retry_delay_seconds=[60, 120, 300])
 def make_api_call(client: genai.Client,
@@ -969,8 +975,8 @@ def make_api_call(client: genai.Client,
                   config: dict) -> types.GenerateContentResponse:
     """
     Calls Gemini with built-in retries and specific generation parameters.
-    
-    Retry policy (updated for google-genai, 2026-11): 
+
+    Retry policy (updated for google-genai, 2026-11):
     --------------------------
     Two layers:
     - SDK (client HTTP_OPTIONS, see configure_api): retries 503 only, 5 attempts,
@@ -980,21 +986,21 @@ def make_api_call(client: genai.Client,
       (free-tier RPM sliding window) and longer outages.
     Worst case = 5 SDK requests × 4 Prefect tries = 20 requests per task
     (measured 2026-11-01 via probe_api --offline: 5 attempts in 8.6 s of
-    backoff; real 503s add server latency per attempt).     
+    backoff; real 503s add server latency per attempt).
     History: the old google-api-core default
     retry made ~120 requests per call in a 503 burst and used 422/500 RPD; it was
     capped at 15 s (8 attempts in 13.3 s) — numbers measured on the old SDK.
     Do not raise either layer without rerunning the probe.
-    
+
     Not cached (cache_policy=NO_CACHE): every call must reach the model, since a
     reused result would skip generation while call entries and tokens assume a
     real call. The client input also can't be hashed into a Prefect cache key.
-    
+
     Args:
         client: configured genai.Client (from configure_api)
         final_prompt: The finalized prompt string
         config: A dictionary containing 'model_name', 'temperature', etc.
-    
+
     # TODO (caching): chapter-major loop + chapter-first prompts would make chapter
     # text cacheable across question types. Tracer: each chapter pair is sent once
     # per type with an identical payload (11–18k tokens). Templates alone (768–1,684)
@@ -1003,7 +1009,7 @@ def make_api_call(client: genai.Client,
     # 67% at k=3). Revisit when: moving off free tier, or full-corpus runs become
     # frequent. Requires a prompt experiment first — instruction/source ordering
     # affects output quality (see ex_primacy_bias).
-    # Evidence: 1_input_template vs 3_input_cached_actual in run receipts.   
+    # Evidence: 1_input_template vs 3_input_cached_actual in run receipts.
     """
     logger = get_run_logger()
 
@@ -1044,13 +1050,13 @@ def extract_json_from_response(text: str, logger = None) -> List[Dict[str, Any]]
             error is raised, since it describes the actual response).
         ValueError:  if the text is valid JSON but not an array of objects
             (e.g. a single object, or a list of strings), and the [...]
-            rescue does not recover a list.    
+            rescue does not recover a list.
     """
     # 1. model mime respones works and returns correct json format (happy path)
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError as e:  # not JSON
-        parsed, original_error = None, e  
+        parsed, original_error = None, e
     else:
         # happy path
         if isinstance(parsed, list) and all(isinstance(r, dict) for r in parsed):
@@ -1088,7 +1094,7 @@ def extract_json_from_response(text: str, logger = None) -> List[Dict[str, Any]]
 def create_strategy_batch_metadata(pipeline_run_id: str,  # Level 1 (pipeline run) full script
                                    batch_id: str,         # Level 2 (strategy) question type batch
                                    call_id: str,          # Level 3 (call) api call
-                                   run_timestamp: str, 
+                                   run_timestamp: str,
                                    strategy: dict,
                                    source_filenames: List[str],
                                    corpus_id: CorpusId,
@@ -1102,7 +1108,7 @@ def create_strategy_batch_metadata(pipeline_run_id: str,  # Level 1 (pipeline ru
         "identifiers": {
             "pipeline_name" : PIPELINE_ID,
             "pipeline_run_id": pipeline_run_id,     # Run: [parent] full script run
-            "batch_id": batch_id,                   # Strategy: [group] question type batch 
+            "batch_id": batch_id,                   # Strategy: [group] question type batch
             "call_id": call_id,                     # Call: [child] specific API call
         },
         "timestamp": run_timestamp,                 # pipeline run timestamp
@@ -1110,10 +1116,10 @@ def create_strategy_batch_metadata(pipeline_run_id: str,  # Level 1 (pipeline ru
         "generation_strategy_version": GEN_STRATEGY_VERSION,  # static config version
         "source_files": ", ".join(source_filenames),   # call level
         "question_type": strategy.get('file_prefix'),
-        "prompt_id": strategy['prompt_id'],  
+        "prompt_id": strategy['prompt_id'],
         "model_name": strategy['model_name'],
         # corpus lineage tracking
-        "corpus_id": corpus_id,                     
+        "corpus_id": corpus_id,
         "source_chapter_sha256": source_chapter_sha256,
         # model hyperparameters for current batch / strategy (question type)
         "hyperparameters": {
@@ -1130,7 +1136,7 @@ def check_response_usable(response):
     return the appropriate diagnostics.
 
     Four states are considered for response (3 of them are unusable):
-    - no response (prompt blocked), 
+    - no response (prompt blocked),
     - a response whose finish reason isn’t STOP/MAX_TOKENS (output blocked:
       SAFETY, RECITATION, … etc),
     - a response with no parts (empty for another reason), or
@@ -1147,8 +1153,8 @@ def check_response_usable(response):
     USABLE_FINISH_REASONS = {"STOP", "MAX_TOKENS"}
 
     candidate = response.candidates[0] if response.candidates else None
-    finish_reason = (candidate.finish_reason.name 
-                     if candidate and candidate.finish_reason 
+    finish_reason = (candidate.finish_reason.name
+                     if candidate and candidate.finish_reason
                      else None)
     feedback = str(response.prompt_feedback) if response.prompt_feedback else None
 
@@ -1162,7 +1168,7 @@ def check_response_usable(response):
     return usable, finish_reason, feedback
 
 # response output processing helper: calculate token counts
-def calculate_token_metrics(response, 
+def calculate_token_metrics(response,
                             template_token_count: int) -> dict:
     """
     Response processing layer 2: accounting. Records a granular token breakdown
@@ -1177,7 +1183,7 @@ def calculate_token_metrics(response,
         question batch for enrichment (derived: total input - template)
 
     1. Why both template and actual-cached counts are recorded:
-    
+
     The caching strategy is not yet decided, and these fields are the evidence
     for it. `1_input_template` is the ceiling — tokens that *could* be cached,
     since every call in a pass shares the same template prefix.
@@ -1186,9 +1192,9 @@ def calculate_token_metrics(response,
     so expect ~0 until prompt structure changes. Reports cache hits from
     implicit or explicit caching alike, so this accounting holds if explicit
     caching is adopted.
-    
-    2. Why thinking and residual are separated: 
-    
+
+    2. Why thinking and residual are separated:
+
     `6_thinking_actual` is the API's chain-of-thought count, billed at the
     output rate. Tracer (old SDK, default thinking): hidden tokens were ~20% of
     generation and ~40% of enrichment totals — the largest controllable cost
@@ -1224,7 +1230,7 @@ def calculate_token_metrics(response,
                                 tracked here). Not quarantined: a meter
                                 mismatch, not a bad output.
         8_tool_use_prompt:      tool_use_prompt_token_count
-        
+
     """
     logger = get_run_logger()
     # Extract raw numbers from the API
@@ -1237,12 +1243,12 @@ def calculate_token_metrics(response,
     api_total = getattr(usage, 'total_token_count', 0) or 0 # total tokens
 
     # Calculate granular custom metrics
-    # a. prompt template w/o formatting 
+    # a. prompt template w/o formatting
     input_template = template_token_count
     # b.  - Generation pass: chapter_text & source_info tokens
-    #     - Enrichment pass: question batch tokens    
+    #     - Enrichment pass: question batch tokens
     input_payload = max(0, api_total_input - input_template)
-    # c. hidden processing tokens (billed but not in input/output) 
+    # c. hidden processing tokens (billed but not in input/output)
     other_processing_tokens = api_total - (api_total_input +
                                            api_output +
                                            api_thinking +
@@ -1279,7 +1285,7 @@ def convert_question_to_dto(question_data: Dict[str, Any]) -> DraftQuestion:  # 
 def write_quarantine(entries: list[QuarantineEntry], run_id: str, llm_pass: str, runs_dir: Path) -> None:
     """
     One jsonl per run, appended per batch. Entries are self-describing via failure_mode.
-    
+
     Quarantine is run accounting, not data (record is not rehabilitated so not read downstream),
     and instead kept with the manifest, calls and receipt for debugging and troubleshooting.
 
@@ -1326,7 +1332,7 @@ def process_and_save_response(run_id: str, batch_id: str, call_id: str, llm_pass
         Tuple[list[DraftQuestion], list[QuarantineEntry], int]: the generated draft DTOs,
         the quarantine entries for this call, and the number of questions parsed from
         the response (before dto construction).
-    
+
     # TODO (refactor): run_id / batch_id / call_id duplicate full_metadata["identifiers"]
     # (pipeline_run_id, batch_id, call_id) — two sources for the same IDs. Keep
     # full_metadata as the single source (needed for stamping anyway) and drop the
@@ -1345,7 +1351,7 @@ def process_and_save_response(run_id: str, batch_id: str, call_id: str, llm_pass
             for q_idx, question_data in enumerate(parsed_response):
                 # 0. Generate Deterministic ID
                 # Format: {run_id}_{batch_id}_{call_id}_{question_index}
-                # Example: "run20251224_x9z_batch_MCQ_Generation_a7b2_call_e5f6_0_0" 
+                # Example: "run20251224_x9z_batch_MCQ_Generation_a7b2_call_e5f6_0_0"
                 # -> long for data quality tracking
                 unique_id = f"{run_id}_{batch_id}_{call_id}_{q_idx}"
 
@@ -1374,7 +1380,7 @@ def process_and_save_response(run_id: str, batch_id: str, call_id: str, llm_pass
                     draft_questions.append(draft)
 
                 # invalid question structure (e.g. missing required fields, wrong types)
-                # will be caught here    
+                # will be caught here
                 except ValidationError as e:
                     entry = build_quarantine_entry(
                         run_id = run_id,
@@ -1404,16 +1410,16 @@ def process_and_save_response(run_id: str, batch_id: str, call_id: str, llm_pass
     return draft_questions, quarantine, generated
 
 # placeholder for cost esmtimate helper if needed for later dataset expansion
-def estimate_run_cost(run_receipt: Path) -> float:  
+def estimate_run_cost(run_receipt: Path) -> float:
     """
-    Placeholder for cost estimation. 
+    Placeholder for cost estimation.
     Currently returns $0.00 for Free Tier runs.
-    
+
     Reads the receipt's token totals rather than taking counts, so cost is
     computed from what was actually recorded. Thinking tokens bill at the
     output rate, and cached input bills at a reduced rate — both are in the
     breakdown, so the estimate can reflect them when pricing is filled in.
-    
+
     Future Logic (Pay-As-You-Go): UPDATE to most recent costs
     - Pro: ~$3.50 / 1M input, ~$10.50 / 1M output
     - Flash: ~$0.35 / 1M input, ~$1.05 / 1M output
@@ -1491,7 +1497,7 @@ def _by_question_type(calls: list[dict], is_generation: bool) -> dict:
 
 def _call_loss_row(call_entry: dict, is_gen: bool) -> dict | None:
     """
-    Helper for `save_run_completion`: one row of the "calls needing attention" 
+    Helper for `save_run_completion`: one row of the "calls needing attention"
     table, for a call that lost output.
 
     Used for troubleshooting and targeted re-runs. The report's totals say how much
@@ -1513,11 +1519,11 @@ def _call_loss_row(call_entry: dict, is_gen: bool) -> dict | None:
                    records_sent (enrichment)
 
     A call that lost nothing returns None.
-    
-    Note: 
+
+    Note:
         A successful generation call where one chapter of its batch got no
         questions loses nothing, so it never appears here. See backlog:
-        per-chapter coverage by question type. 
+        per-chapter coverage by question type.
 
     Args:
         call_entry: One call entry from the calls file, as a dict
@@ -1609,12 +1615,12 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: Pa
                         strategy_stopped_chapters: dict[str, list[str]]| None = None
                         ) -> Path:
     """
-    Write the run receipt (SOT for LLM pass completion within run). 
-    A JSON record of one completed LLM pass — generation / enrichment 
-    strategy (what ran and under what settings), token counts (cost 
+    Write the run receipt (SOT for LLM pass completion within run).
+    A JSON record of one completed LLM pass — generation / enrichment
+    strategy (what ran and under what settings), token counts (cost
     approximation), and status (success, partial, or failure).
 
-    Full run-level traceability / reproducibility: 
+    Full run-level traceability / reproducibility:
     - run_manifest (what was planned, written before execution)
     - questions jsonl (the DTOs produced, one record per line)
     - quarantine jsonl (one entry per failed call or rejected record)
@@ -1622,15 +1628,15 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: Pa
     - run_receipt *here* (summary of one LLM pass: settings, totals,
         status)
     - log file (narrative of the run, per call)
-    - run report (derived view of the receipt; not a source of record)          
-    
+    - run report (derived view of the receipt; not a source of record)
+
     Each LLM pass within a run produces a receipt (e.g. generation, lexical
-    enrichment, semantic enrichment). All passes of a run share a run_id, 
+    enrichment, semantic enrichment). All passes of a run share a run_id,
     so the full end-to-end picture is assembled by globbing that id (no single
     document reports the whole execution).
 
     Shared by generation and enrichment passes, defined by the `llm_pass` argument
-    from the orchestrator. The per-call records live in `calls_file`, appended 
+    from the orchestrator. The per-call records live in `calls_file`, appended
     during the run; this method writes the run-level summary (identity, status,
     context, totals —> record counts, tokens, and failures by mode), the calls
     needing attention (one row per call that lost output, for troubleshooting
@@ -1638,11 +1644,11 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: Pa
     chapters for a given question type where the circuit breaker stopped the
     question type), and a pointer back to the records file. Deriving rather than
     accepting totals means the two levels (record files and receipt) cannot disagree.
-    
+
     Receipts are never migrated, so call entries on disk span code versions:
     fields added after the first format are read with `.get()`, fields present
     from the start with `[]`, where a missing key is a bug.
-    
+
     Two failure groups, counted separately because they point to different fixes:
     - Group 1, failed calls (call level): no records came back (transport,
       no_candidates, unparseable, empty_result, id_mismatch failure modes). Each
@@ -1666,7 +1672,7 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: Pa
     call entries in, accounting fields out; both return the same keys, None where
     a key doesn't apply). `record_accounting_consistent` cross-checks the saved
     call entries against the identity; the flow separately compares these saved
-    totals with its in-memory totals.     
+    totals with its in-memory totals.
 
     Args:
         pipeline_id: Versioned identifier for the pipeline code that ran.
@@ -1691,9 +1697,9 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: Pa
         strategy_stopped_chapters: question type → chapter names never attempted
             (generation only; None for passes without a circuit breaker) because
             of pipeline circuit breaker. generation only; question type → chapter
-            names not attempted; None for passes without a circuit breaker 
+            names not attempted; None for passes without a circuit breaker
     Returns:
-        file_path for run receipt         
+        file_path for run receipt
     """
     logger = get_run_logger()
     is_generation = llm_pass == LLM_PASS_GEN
@@ -1722,7 +1728,7 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: Pa
     failed_calls = Counter(c["failure_mode"] for c in calls if c["failure_mode"])
     ok_calls = [c for c in calls if not c["failure_mode"]]
 
-    # Record accounting. Aggregate call entry counts across successful and failed calls 
+    # Record accounting. Aggregate call entry counts across successful and failed calls
     # for troubleshooting
     accounting = (_aggregate_generation(ok_calls, quarantine_totals) if is_generation
                   else _aggregate_enrichment(calls, ok_calls))
@@ -1739,7 +1745,7 @@ def save_run_completion(pipeline_id: str, run_id: str, llm_pass: str, status: Pa
                 else {qtype: _strategy_stop_row(qtype, chapters, calls).model_dump()
                       for qtype, chapters in strategy_stopped_chapters.items()})
 
-    # create run reciept         
+    # create run reciept
     completion_data = {
         "pipeline_id": pipeline_id,
         "run_id": run_id,
@@ -1877,7 +1883,7 @@ def create_run_report(receipt_path: Path, output_root: Path):
         ('API calls (total)', actuals['api_calls']),
         ('Calls failed', actuals['calls_failed']),
         ('Questions saved', f"**{actuals['records_written']}**"),
-        ('Input tokens', 
+        ('Input tokens',
          f"{tokens.get('1_input_template', 0) + tokens.get('2_input_payload', 0):,}"),
         ('↳ of which cached', f"{tokens.get('3_input_cached_actual', 0):,}"),
         ('Output tokens', f"{tokens.get('4_output_candidates', 0):,}"),
@@ -1925,7 +1931,7 @@ def create_run_report(receipt_path: Path, output_root: Path):
          # list of files vs chunk index
          ", ".join(r["location"]) if gen else r["location"],
          # failed gen call: no count
-         "—" if r["lost"] is None else f"{r['lost']} / {r['out_of']}",  
+         "—" if r["lost"] is None else f"{r['lost']} / {r['out_of']}",
          format_counts(r["cause"]) if isinstance(r["cause"], dict) else r["cause"]]
          for r in calls_needing_attention
     ]
@@ -2000,8 +2006,8 @@ def create_run_report(receipt_path: Path, output_root: Path):
 ## 📂 Output Artifacts
 *Locations of this pass's files.*
 
-Questions: `{rel}/` (filenames start with `{run_id}_`)  
-Call log: `{receipt['calls_file']}`  
+Questions: `{rel}/` (filenames start with `{run_id}_`)
+Call log: `{receipt['calls_file']}`
 Receipt: `{receipt_path.name}`
 """
     # 4.1. Create Prefect Artificat for dashboard
@@ -2035,14 +2041,14 @@ def generation_pass(run_id: str,
                     manifests_dir: Path = MANIFESTS_DIR,
                     ) -> PassResult:
     """
-   Orchestrates the full generation lifecycle: Initialization -> Manifest -> Batched 
+   Orchestrates the full generation lifecycle: Initialization -> Manifest -> Batched
    Execution -> Reporting.
 
     Args:
         run_id (str): Unique identifier for this run.
         target_books (List[Book]): The specific books to process.
         target_chapters (List[int], optional): Specific chapter numbers to target (e.g., `[1, 5]`).
-        tasks_to_run (List[str], optional): Specific strategies to execute (e.g. 
+        tasks_to_run (List[str], optional): Specific strategies to execute (e.g.
             `["MCQ_Generation"]`). Defaults to ALL strategies if None.
         chapter_limit (int, optional): Caps the number of chapters processed (useful for pilots).
         batch_size (int, default=2): Source files per API call.
@@ -2050,7 +2056,7 @@ def generation_pass(run_id: str,
               per call — a finding from prompt experimentation (not a token
               limit). Two full chapters sits well within the model's TPM ceiling.
             * **Higher (10+):** For short thematic excerpts, on the assumption
-              that what matters is total text rather than file count. 
+              that what matters is total text rather than file count.
               NOTE: The pipeline supports this but it has not been run — the workable
               limit for excerpts is unconfirmed.
         runs_dir (Path, default=RUNS_DIR): Directory for run artifacts (receipts, calls, quarantine).
@@ -2075,7 +2081,7 @@ def generation_pass(run_id: str,
         >>> generation_pass(run_id=run_id, target_books=[Book.BOOK_3], target_chapters=[15, 16])
         >>> # 3. Thematic Run (High Throughput)
         >>> generation_pass(run_id=run_id, target_books=[Book.THEME_DOBBY], batch_size=10)
-        
+
     -----
     # TODO (caching): chapter-major loop + chapter-first prompts would make chapter
     # text cacheable across question types. Tracer: each chapter pair is sent once
@@ -2084,7 +2090,7 @@ def generation_pass(run_id: str,
     # Ceiling: (k-1)/k of chapter sends cached at ~90% discount (k = question types;
     # 67% at k=3). Revisit when: moving off free tier, or full-corpus runs become
     # frequent. Requires a prompt experiment first — instruction/source ordering
-    # affects output quality (see ex_primacy_bias).    
+    # affects output quality (see ex_primacy_bias).
     """
     ## A. INITIALIZATION (PASS LEVEL)
     # A.1: generate identifiers
@@ -2107,7 +2113,7 @@ def generation_pass(run_id: str,
     # A.3.2: Initialize logger and print initiation messages
     base_logger = get_run_logger()
     # Add run_id as 'Trace' id to logger messages
-    extra_context = {'run_id': run_id}  
+    extra_context = {'run_id': run_id}
     logger = logging.LoggerAdapter(base_logger, extra_context)
     logger.info("🚀 Starting generation pass: %s", run_id)
 
@@ -2125,7 +2131,7 @@ def generation_pass(run_id: str,
                                       target_book_folder=target_folder,
                                       chapter_filter=target_chapters,
                                       chapter_limit=chapter_limit)
-    # A.5.2: Check if the run is on full_book or partial_pilot 
+    # A.5.2: Check if the run is on full_book or partial_pilot
     run_scope =  get_run_scope(chapter_limit, target_chapters)
     # A.5.3: log special case if chapter limits applied (e.g. demo, troubleshooting)
     if chapter_limit:
@@ -2185,7 +2191,7 @@ def generation_pass(run_id: str,
 
         # CIRCUIT BREAKER: abort this strategy (q type) if too many calls fail in a row
         # Scope: counter is per-strategy (resets between question types) and resets
-        # on any successful call. 
+        # on any successful call.
         # > Initialize count for consecutive failures
         consecutive_failures = 0
 
@@ -2255,7 +2261,7 @@ def generation_pass(run_id: str,
             # C.4: generate the full meta_data dict for call
             full_metadata = create_strategy_batch_metadata(run_id, batch_id,
                                                             call_id, run_timestamp,
-                                                            config, source_files, 
+                                                            config, source_files,
                                                             preflight_result.corpus_id,
                                                             source_chapter_sha256)
             try:
@@ -2282,7 +2288,7 @@ def generation_pass(run_id: str,
                             )
                 append_jsonl(call_entry, calls_file)
                 logger.error(
-                    "[call id: %s] (%s) API call failed for chapter %s — %s", 
+                    "[call id: %s] (%s) API call failed for chapter %s — %s",
                     call_id, question_type, first_chap, e)
                 consecutive_failures += 1
                 continue
@@ -2402,7 +2408,7 @@ def generation_pass(run_id: str,
                 generated - (written + rejected),
                 )
 
-            # happy path call entry    
+            # happy path call entry
             call_entry = GenerationCallEntry(
                 **call_entry_ctx,                    # records_written=0 comes from ctx
                 tokens=token_breakdown,
@@ -2447,7 +2453,7 @@ def generation_pass(run_id: str,
                                                                 call_id,
                                                                 call_entry.tokens['5_total_tokens'])
             # Step 4: write call entry to file (call.jsonl)
-            append_jsonl(call_entry, calls_file)     
+            append_jsonl(call_entry, calls_file)
             # collect draft questions from the call into run-level list
             all_draft_questions.extend(draft_questions)
 
@@ -2475,7 +2481,7 @@ def generation_pass(run_id: str,
 
     # cross check: in-memory values vs. saved for discrepency
     actuals = json.loads(receipt_path.read_text())["actuals"]
-    if (actuals["records_generated"], actuals["records_rejected"]) != (total_generated, 
+    if (actuals["records_generated"], actuals["records_rejected"]) != (total_generated,
                                                                        total_rejected):
         logger.error("Receipt disagrees with runtime totals: saved generated=%s rejected=%s, "
                      "runtime generated=%d rejected=%d",
@@ -2493,7 +2499,7 @@ def generation_pass(run_id: str,
 
 if __name__ == "__main__":
 
-    # test command:    
+    # test command:
     # python -m scripts.pipelines.generate_questions.generate_questions
     # --books BOOK_3 --tasks FR_Generation --limit 1 --trial
 
@@ -2546,7 +2552,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         # This catches Ctrl+C
         print("\n🛑 User aborted execution via KeyboardInterrupt.")
-        # TODO Consider: can call a cleanup function e.g., save_partial_results() 
+        # TODO Consider: can call a cleanup function e.g., save_partial_results()
         logger = logging.getLogger("prefect")
         logger.error("\n🛑 Pipeline execution aborted by user (KeyboardInterrupt).")
         sys.exit(130) # Standard exit code for Script Terminated by Ctrl-C

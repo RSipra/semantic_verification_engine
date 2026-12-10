@@ -16,9 +16,14 @@ Covered:
 | Flow: last pass   | semantic returns nothing -> FAILED, nothing returned                |
 | Flow: exception   | a pass raises -> reaches the caller, later passes not called        |
 | Summary text      | full run; stopped chain (skipped passes and their cause)            |
+| main(): exit code | SUCCESS / PARTIAL / FAILED -> 0 / 3 / 4; every status has a code    |
+| main(): wiring    | arguments reach the flow; --trial reaches folders and run start;    |
+|                   | order: folders -> run start -> flow                                 |
 
-Not covered: main() (CLI, exit codes): tested with main() in its own commit.
+main() tests fake the folders, the run start and the flow: no files, no logging set-up.
+Crash and Ctrl+C exit codes belong to run_cli and are tested with it.
 """
+import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -159,3 +164,82 @@ def test_summary_stopped_chain_names_the_cause():
     assert lines[0] == "🏁 Run run1: FAILED, 0 questions ready for validation"
     assert lines[2].split() == [LEX, "skipped", "(no", "questions", "from", f"{GEN})"]
     assert lines[3].split()[0] == SEM
+
+
+# =====================================================================================
+# main(): command line in, exit code out (folders, run start and flow faked)
+# =====================================================================================
+@pytest.fixture
+def main_env(monkeypatch):
+    """
+    Runs the real main() with its three collaborators faked. Returns a namespace with:
+      run(*args, status=...) -> exit code   (args as typed after the script name)
+      calls: list of (step, what it received), in call order
+    """
+    calls = []
+    fake_logs, fake_dirs = Path("fake/logs"), {"runs_dir": Path("fake/runs"),
+                                               "output_dir": Path("fake/output"),
+                                               "manifests_dir": Path("fake/manifests")}
+
+    def fake_resolve(is_trial):
+        calls.append(("resolve_run_dirs", is_trial))
+        return fake_logs, fake_dirs
+
+    def fake_start(is_trial, logs_dir):
+        calls.append(("start_run", (is_trial, logs_dir)))
+        return "fake_run", fake_logs / "fake_run.log"
+
+    def run(*args, status=OK):
+        def fake_flow(**kwargs):
+            calls.append(("flow", kwargs))
+            return NS(status=status)
+        monkeypatch.setattr(orch, "resolve_run_dirs", fake_resolve)
+        monkeypatch.setattr(orch, "start_run", fake_start)
+        monkeypatch.setattr(orch, "run_question_pipeline", fake_flow)
+        monkeypatch.setattr(sys, "argv", ["run_question_pipeline.py", *args])
+        return orch.main()
+
+    return NS(run=run, calls=calls, logs=fake_logs, dirs=fake_dirs)
+
+
+def step(env, name):
+    return next(got for n, got in env.calls if n == name)
+
+
+@pytest.mark.parametrize("status, code", [(OK, 0), (PART, 3), (FAIL, 4)])
+def test_main_maps_run_status_to_exit_code(main_env, status, code):
+    assert main_env.run("--books", "BOOK_3", status=status) == code
+
+
+def test_every_status_has_an_exit_code():
+    # a new PassStatus without an exit code would make main() crash with a KeyError
+    assert set(orch.EXIT_CODE_BY_STATUS) == set(PassStatus)
+
+
+def test_main_passes_arguments_to_the_flow(main_env):
+    main_env.run("--books", "BOOK_3", "BOOK_7", "--chapters", "1", "5",
+                 "--tasks", "FR_Generation", "--limit", "2", "--batch-size", "3")
+    flow = step(main_env, "flow")
+    assert flow["run_id"] == "fake_run"                          # the id start_run minted
+    assert flow["target_books"] == [Book.BOOK_3, Book.BOOK_7]    # names -> Book members
+    assert flow["target_chapters"] == [1, 5]
+    assert flow["tasks_to_run"] == ["FR_Generation"]
+    assert flow["chapter_limit"] == 2                            # --limit -> chapter_limit
+    assert flow["batch_size"] == 3
+    assert {k: flow[k] for k in main_env.dirs} == main_env.dirs  # **flow_dirs, unchanged
+
+
+def test_main_defaults_when_only_books_given(main_env):
+    main_env.run("--books", "BOOK_3")
+    flow = step(main_env, "flow")
+    assert flow["target_chapters"] is None and flow["tasks_to_run"] is None
+    assert flow["chapter_limit"] is None and flow["batch_size"] == 2
+    assert step(main_env, "resolve_run_dirs") is False           # real run unless --trial
+
+
+def test_main_trial_reaches_folders_and_run_start_in_order(main_env):
+    main_env.run("--books", "BOOK_3", "--trial")
+    assert [name for name, _ in main_env.calls] == ["resolve_run_dirs", "start_run", "flow"]
+    assert step(main_env, "resolve_run_dirs") is True
+    assert step(main_env, "start_run") == (True, main_env.logs)  # the logs folder resolved
+

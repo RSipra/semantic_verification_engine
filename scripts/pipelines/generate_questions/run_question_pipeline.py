@@ -6,18 +6,31 @@ Automated Question Generation Pipeline using PREFECT: Main Orchestrator
 This module orchestrates the end-to-end flow of generating trivia questions and enriching
 them with multiple LLM passes.
 
+ This module orchestrates the end-to-end flow of generating trivia questions and enriching
+ them with multiple LLM passes.
+
+RUN (from the repo root):
+    Trial (real API, writes to data/trial/; run id starts with "test"):
+    python -m scripts.pipelines.generate_questions.run_question_pipeline --books BOOK_3 --tasks FR_Generation --limit 2 --trial
+
+    Real run (writes to the real tree):
+    python -m scripts.pipelines.generate_questions.run_question_pipeline --books BOOK_3
+
+    Exit code of the last run: echo $?
+
 EXIT CODES (also shown by --help; defined in generate_questions.EXIT_CODES_HELP):
     0 SUCCESS · 1 crash · 2 bad arguments · 3 PARTIAL · 4 FAILED · 130 Ctrl+C
     Anything but 0 means "stop and look": PARTIAL and FAILED wait for a person
     (move to validation, halt, or re-run).
 
 MODES (TODO later): generation-only / enrichment-only become slices of steps();
-    a slice starting mid-chain needs its first input loaded from a previous run's files.    
- 
+    a slice starting mid-chain needs its first input loaded from a previous run's files.
+
 """
 
 from dataclasses import dataclass
 from pathlib import Path
+import argparse
 from collections.abc import Sequence, Callable
 from typing import List, Optional
 
@@ -31,6 +44,11 @@ from scripts.pipelines.generate_questions.generate_questions import (PassResult,
                                                                      generation_pass,
                                                                      RUNS_DIR, OUTPUT_DIR, MANIFESTS_DIR,
                                                                      LLM_PASS_GEN,
+                                                                     add_generation_args,
+                                                                     resolve_run_dirs,
+                                                                     run_cli,
+                                                                     start_run,
+                                                                     EXIT_CODE_BY_STATUS,
                                                                      EXIT_CODES_HELP,
                                                                      )
 from scripts.pipelines.generate_questions.enrich_questions import enrichment_pass
@@ -78,7 +96,7 @@ class PipelineRun:
     an entry in `steps()`; the flow's loop needs no change.
 
     Frozen: a run's settings don't change once it starts.
-    
+
     Note: run_lex and run_semantic differ only in their configuration; if a third
     enrichment-style pass is added, merge them into one method (functools.partial).
     """
@@ -231,3 +249,66 @@ def run_question_pipeline(run_id: str,
                           questions=final_questions,
                           passes=results,
                           skipped=skipped)
+
+
+def main() -> int:
+    """
+    CLI entry point: run the full question pipeline once.
+
+    Steps: parse arguments → resolve folders (trial or real, checked once) →
+    start the run (run id, file logging) → run the flow → map the run status
+    to an exit code. Exceptions and Ctrl+C are handled by run_cli, not here.
+
+    Returns:
+        Exit code from EXIT_CODE_BY_STATUS: 0 SUCCESS, 3 PARTIAL, 4 FAILED.
+
+    Usage:
+        python -m scripts.pipelines.generate_questions.run_question_pipeline \\
+            --books BOOK_3 --tasks FR_Generation --limit 2 --trial
+    """
+
+    # 1. Setup the Argument Parser
+    parser = argparse.ArgumentParser(
+        description="Run full Question Pipeline (generation > lex enrichment > semantic enrichment)",
+        epilog=EXIT_CODES_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter)  # format helper display
+
+    # 2. Add parser arguments
+    # 2.1. Common generation arguments (task, book, chapter, batch size) helper: add_generation_args
+    add_generation_args(parser)
+    # 2.2 Trial mode argument: write to disposable tree instead of the real dirs
+    parser.add_argument(
+        "--trial",
+        action="store_true",
+        help="Write artifacts to data/trial/ instead of the real tree."
+        )
+
+    # 3. Parse arguments
+    args = parser.parse_args()
+    # Convert string args to Enum objects:  "BOOK_3" -> Book.BOOK_3
+    target_book_enums = [getattr(Book, b) for b in args.books]
+
+    # 4. Resolve dirs: Trial vs. Real run (helper)
+    logs_dir, flow_dirs = resolve_run_dirs(args.trial)
+
+    # 5. Start run (get run_id, logs dir)
+    run_id, _ = start_run(args.trial, logs_dir)
+
+    # 6. run question pipeline
+    result = run_question_pipeline(
+        run_id=run_id,
+        target_books=target_book_enums,
+        target_chapters=args.chapters,
+        tasks_to_run=args.tasks,
+        chapter_limit=args.limit,
+        batch_size=args.batch_size,
+        **flow_dirs
+    )
+
+    # 7. return exit code by status
+
+    return EXIT_CODE_BY_STATUS[result.status]
+
+
+if __name__ == '__main__':
+    run_cli(main)
