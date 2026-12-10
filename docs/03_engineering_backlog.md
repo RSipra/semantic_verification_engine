@@ -229,6 +229,8 @@
 - [X] Added `deploy/` record: `DEPLOYMENTS.md`, per-image freeze files, history backfilled (Phase 1, original tracer, dep-updates-ux); code snapshot archived in `data/10_backups` (DVC)
 ### Open
 - [ ] **Validate main in a container build** — main's changes since the tracer (game_app refactor, observability, `core/models.py`) fail at startup against the production parquet; needs validation before the next main-based image
+  - Cause found (Dec 2026, against the runtime fixture): since `3f7aac6` ("generation DTOs now build the schema chain"), `GenPipelineMetadata` is the root of every tier, so Gold / runtime models require `generation_model`, `generation_pipeline_id`, `generation_strategy_version`, `timestamp`, `lex_enrich_prompt_version`, `semantic_enrich_prompt_version`. All 6 records in `tests/fixtures/validated_runtime_df_sample.parquet` fail on exactly these, so the validated dataset is empty. Legacy records can never have them
+  - Contradicts "Gold = lean projection without metadata". Fix in Execution plan Sprint 2.5 (narrow model fix); confirm against the production parquet on GCS
 - [ ] Replace temporary `phase2_tracer_deploy/` staging with a direct build from `src/` + `requirements.txt` once phase 2 settles (staging drifted: `core`, Dockerfile torch pin)
   - Until then: sync the Dockerfile into staging along with `src/` and `requirements.txt`
 - [ ] Add `.dockerignore`: `*.egg-info`, `__pycache__`, `mvp_phase1`, `notebook_support`
