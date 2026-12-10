@@ -1,7 +1,9 @@
 # ADR-PX-00X: XX (XX)
 
 **Status:**  <br>
-**Phase:** 
+**Phase:** <br>
+**Last checked against code:** YYYY-MM-DD <br>
+**Scope:** see [ADR_SCOPE_MAP.md](ADR_SCOPE_MAP.md); add this ADR's row in the same commit
 
 
 ## Decision
