@@ -125,10 +125,11 @@
   - Tests: happy path through the parent flow; empty generation output → enrichment not called
   - Done (Dec 2026): `start_run` helper (the caller mints the run id and attaches logging); flows renamed as passes (`generation_pass`, `enrichment_pass`); passes return a `PassResult` with a `PassStatus` (enrichment judged against its input set)
   - Done (Dec 2026): `run_question_pipeline` parent flow (dispatch table of passes, run status = worst of the passes, stop on an empty pass, summary line); run-level CLI helpers in `generate_questions.py` — `resolve_run_dirs` (trial folders created, real folders checked once), `add_generation_args` (shared arguments), `run_cli` (passes main's exit code through; 1 crash, 130 Ctrl+C), exit-code constants, `EXIT_CODE_BY_STATUS` (0/3/4) and `EXIT_CODES_HELP`
-  - Remaining: orchestrator `main()` (parser with exit codes in `--help`, folders, `start_run`, flow, status → exit code); module `__main__`s as trial-only smoke tests, wrapped in `main()`; design change #4 status and docs
-  - With the smoke-test change (commit 3): generation's `main()` switches to `resolve_run_dirs` and `run_cli`; remove the import-time `mkdir` loop in `generate_questions.py` (`TODO(commit 3)`: it creates the real folders on every import, including tests and trial runs, and hides the missing-folder check); check `enrich_questions.py` for the same pattern
+  - Remaining: orchestrator `main()` (parser with exit codes in `--help`, folders, `start_run`, flow, status → exit code; before committing, run `python scripts/dev/adr_drift_scope.py` and check ADR-P2-010 still describes how the passes run); module `__main__`s as trial-only smoke tests, wrapped in `main()`; design change #4 status and docs
+  - With the smoke-test change: generation's `main()` switches to `resolve_run_dirs` and `run_cli`; remove the import-time `mkdir` loop in `generate_questions.py` (marked TODO in the code: it creates the real folders on every import, including tests and trial runs, and hides the missing-folder check); check `enrich_questions.py` for the same pattern
   - Skipping on empty input is required, not optional: `enrichment_pass` raises on an empty `dto_list`, so without the skip an empty generation output would crash the run instead of ending it as FAILED
   - After the run, a person decides: move to validation, halt, or re-run (manual for now; could be automated from the run status later)
+- [ ] **Drift check before the book run** — milestone trigger (`docs/README.md`, Drift check): `python scripts/dev/adr_drift_scope.py f69c64a` for the scope (the last check), compare, fix or schedule, add a row to the drift-check log
 - [ ] **E6 claim decomposition** — parked until after the book run. Decision grid in `notebooks/02_research/09_claim_decomp/claim_decomposition_plan.md`; no dependency on generation blocks the book run (plan § 4), so the gates run on the book run's output
 
 ### Open decisions
@@ -263,5 +264,15 @@
 ## 13. Docs
 - [ ] **Architecture diagram** — show the corpus trust boundary (certification + preflight gate before generation) and question lineage at subsystem level
 - [ ] Backfill ADR-P2-020 to P2-024 into the design doc's P2 ADR table
-- [ ] Rationalise ADR statuses against the current Phase 2 state — some may be obsolete
+- [ ] Rationalise ADR statuses against the current Phase 2 state — some may be obsolete. Includes adding `Implemented (date)` to built ADRs (status vocabulary in `docs/README.md`)
+- [ ] **Drift found in the Dec 2026 review** (log in `docs/README.md`):
+  - ADR-P2-023: describes `create_model` derivation and per-pass API schemas; the code uses an explicit model chain and JSON mode
+  - ADR-P2-021: names `gold_master_id` and a publisher pipeline; the code uses `master_id`, publisher removed
+  - ADR-P1-003: cites `src/ds_utils/`; now `src/notebook_support/`
+  - ADR-P2-008: only partly built (no JSON formatter; runtime logging disabled): mark partial or deferred
+  - `json_response_schema` in `pipeline_config.py`: configured but never sent. One trial sending the lean schema on google-genai; keep it if it passes, otherwise delete the key
+- [ ] **Closest peers missing from ADR options** (reviewed Dec 2026): ADR-P2-010 (Dagster), P2-011 (pandera, dataclasses), P2-009 (GCS object versioning). Check Dagster's docs before writing that one
+- [ ] **New ADRs from the review:** structured output (JSON mode plus quarantine in the pipeline, native schema in the runtime judge, Instructor considered; cite the parse-failure count from receipts); agent frameworks (after a hands-on LangChain hour outside the repo)
+- **Every new ADR** (standing rule, not a task; those above, and any proposed elsewhere in this backlog, e.g. the single LLM gateway): add its scope-map row in the same commit (`--check` fails until it exists) and compare at least the choice, its closest peer and the simplest option (`docs/README.md`, rules 5 and 7)
+- [ ] Design doc: one sentence on why run accounting is built in rather than using an LLM observability tool
 - [ ] README restructure (with the FastAPI step) — start from the skills map and landing-page options (project doc `portfolio_skills_map.md`): recruiter-first landing page, skills index, one walk-through followed all the way down
