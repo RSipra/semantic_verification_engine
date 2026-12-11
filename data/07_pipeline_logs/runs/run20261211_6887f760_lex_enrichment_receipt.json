@@ -1,0 +1,61 @@
+{
+  "pipeline_id": "pipe_q_enrich_v00",
+  "run_id": "run20261211_6887f760",
+  "llm_pass": "lex_enrichment",
+  "status": "SUCCESS",
+  "timestamp_end": "2026-12-11T14:19:30.006495+00:00",
+  "calls_file": "run20261211_6887f760_lex_enrichment_calls.jsonl",
+  "actuals": {
+    "api_calls": 9,
+    "strategies_run": [
+      "EX",
+      "FR",
+      "MCQ"
+    ],
+    "models_used": [
+      "gemini-3.1-flash-lite"
+    ],
+    "chapters_processed": null,
+    "tokens": {
+      "1_input_template": 12708,
+      "2_input_payload": 21036,
+      "3_input_cached_actual": 0,
+      "4_output_candidates": 40793,
+      "5_total_tokens": 74537,
+      "6_thinking_actual": 0,
+      "7_other_processing": 0,
+      "8_tool_use_prompt": 0
+    },
+    "quarantined": {},
+    "failed_calls": {},
+    "calls_failed": 0,
+    "all_rejected_calls": 0,
+    "by_question_type": {
+      "EX": {
+        "calls": 3,
+        "written": 43,
+        "rejected": 0
+      },
+      "MCQ": {
+        "calls": 3,
+        "written": 48,
+        "rejected": 0
+      },
+      "FR": {
+        "calls": 3,
+        "written": 56,
+        "rejected": 0
+      }
+    },
+    "calls_needing_attention": [],
+    "records_generated": null,
+    "records_sent": 147,
+    "records_written": 147,
+    "records_rejected": 0,
+    "batch_loss_count": 0,
+    "batch_loss_by_cause": {},
+    "record_accounting_consistent": true,
+    "rejection_rate": 0.0,
+    "strategy_stops": null
+  }
+}

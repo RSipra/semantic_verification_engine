@@ -107,6 +107,9 @@ storage/
 
 # Run artifacts are tracked history — exempt from the blanket *.json rule
 !data/07_pipeline_logs/**/*.json
+#    Quarantine files hold raw responses and rejected records (may quote the book): local only
+data/07_pipeline_logs/runs/*_quarantine.jsonl
+
 .python-version
 phase2_tracer_deploy
 .dv/config.local

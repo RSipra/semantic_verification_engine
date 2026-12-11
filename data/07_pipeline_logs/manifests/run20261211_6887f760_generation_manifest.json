@@ -1,0 +1,98 @@
+{
+  "identifiers": {
+    "run_id": "run20261211_6887f760",
+    "pipeline_id": "pipe_q_gen_v00"
+  },
+  "run_timestamp": "2026-12-11T14:09:43.426879+00:00",
+  "scope": {
+    "type": "full_book",
+    "target_books": [
+      "BOOK_3"
+    ],
+    "corpus_id": "680db04cf48248ce",
+    "total_chapters": 22,
+    "chapter_files": [
+      "prisoner_of_azkaban_chapter_01.txt",
+      "prisoner_of_azkaban_chapter_02.txt",
+      "prisoner_of_azkaban_chapter_03.txt",
+      "prisoner_of_azkaban_chapter_04.txt",
+      "prisoner_of_azkaban_chapter_05.txt",
+      "prisoner_of_azkaban_chapter_06.txt",
+      "prisoner_of_azkaban_chapter_07.txt",
+      "prisoner_of_azkaban_chapter_08.txt",
+      "prisoner_of_azkaban_chapter_09.txt",
+      "prisoner_of_azkaban_chapter_10.txt",
+      "prisoner_of_azkaban_chapter_11.txt",
+      "prisoner_of_azkaban_chapter_12.txt",
+      "prisoner_of_azkaban_chapter_13.txt",
+      "prisoner_of_azkaban_chapter_14.txt",
+      "prisoner_of_azkaban_chapter_15.txt",
+      "prisoner_of_azkaban_chapter_16.txt",
+      "prisoner_of_azkaban_chapter_17.txt",
+      "prisoner_of_azkaban_chapter_18.txt",
+      "prisoner_of_azkaban_chapter_19.txt",
+      "prisoner_of_azkaban_chapter_20.txt",
+      "prisoner_of_azkaban_chapter_21.txt",
+      "prisoner_of_azkaban_chapter_22.txt"
+    ],
+    "chapter_sha256": {
+      "prisoner_of_azkaban_chapter_01.txt": "71d5210d6089eade1e21d666b514ef0b3bdf070bba442c81b7633cf069977335",
+      "prisoner_of_azkaban_chapter_02.txt": "40472a935b3ee93f9bf83810109958ac768e893d176638658eece2675eb5f8eb",
+      "prisoner_of_azkaban_chapter_03.txt": "b1e872dd725aff6ec4c36098c771491e74031408f2a8feda5312657e5b00b828",
+      "prisoner_of_azkaban_chapter_04.txt": "e64ad044f47427187fff7ed5ae9c3fbf5b1ebdcaa9f97814f05a3784fe67b2f8",
+      "prisoner_of_azkaban_chapter_05.txt": "f9bbba51d94a0da940e588449ebd878ac54f4555c8c928de06efc692f73e881d",
+      "prisoner_of_azkaban_chapter_06.txt": "5d829c2dd7e8338ca2033a9b43cbe7274f2065b53db4e117746b419a0dff66d3",
+      "prisoner_of_azkaban_chapter_07.txt": "a3588cf28865e14a920a8152f1266694b278b1453c0f272c59fbd6b2e1e5db21",
+      "prisoner_of_azkaban_chapter_08.txt": "4bdf0ac3b8dba8913ee6fc647857153c8264cab0f618b25ff8d42f5eecfa9f8e",
+      "prisoner_of_azkaban_chapter_09.txt": "114d1fe47c4e7d8437fe79b122a9feb5d0491f89752fcedb4ffe665753b296f0",
+      "prisoner_of_azkaban_chapter_10.txt": "f2cb26a1876f823b9ed5320be40db2dacd0be394f0fd3c813653acf6547e1997",
+      "prisoner_of_azkaban_chapter_11.txt": "bc8dcc475fc81b0efade1ef2716d29cc4f43b8b657a5398d26d09445396a107c",
+      "prisoner_of_azkaban_chapter_12.txt": "8a360658c6c71df892e5b391d54e5cd9f430a9b36b030b59e4a638de77c85d3b",
+      "prisoner_of_azkaban_chapter_13.txt": "a86211c7cf80203732722cdf4fdcdb9fc4d48321e48171f87ab7ecb4a47f7fb2",
+      "prisoner_of_azkaban_chapter_14.txt": "3cc1e19fa94e9e5e2b7886921a658862b1b2bb1443fcf79140789b8e06edc52d",
+      "prisoner_of_azkaban_chapter_15.txt": "99400b4e65195921f806e9eb28e32ed5820dd34454abca7dc8bb90b4c19dc065",
+      "prisoner_of_azkaban_chapter_16.txt": "caaae516bf052d06ffdfdd04a84c637fe26abbea14fc9a784972fc5c74dfd33c",
+      "prisoner_of_azkaban_chapter_17.txt": "0f45b8f82a7d7b8e5b5bdf162700de630d37dbeb44f7119abfc4c08fda06333b",
+      "prisoner_of_azkaban_chapter_18.txt": "140a6fcd4c397aabf0b941ecf9c2a189451568b313d50be29d78dcb3b64a81b6",
+      "prisoner_of_azkaban_chapter_19.txt": "8e226de731f3fd703fde0632e30fd939ec81cef0d6832f6ca348b55b40ae9a1e",
+      "prisoner_of_azkaban_chapter_20.txt": "2451467f4053bc4ac34eb42ac70bed990cbfd9c7ed177e23b4f4696f146c8462",
+      "prisoner_of_azkaban_chapter_21.txt": "ec077f6f969560d43f9832d37f8e8e2bce259a13c5b56c4a0342eb115c71fdc2",
+      "prisoner_of_azkaban_chapter_22.txt": "230bb93ee500625183d558fc0282648a15ecb058281edb189fb0bad21142cdcb"
+    }
+  },
+  "strategy": [
+    {
+      "task_name": "EX_Generation",
+      "model_name": "gemini-3.1-flash-lite",
+      "prompt_id": "EX_v0.2",
+      "prompt_file": "ex_master_prompt_v0.2.txt",
+      "file_prefix": "EX",
+      "rate_limit_delay": 10,
+      "temperature": 0.7,
+      "max_output_tokens": 12000,
+      "top_p": 0.95
+    },
+    {
+      "task_name": "MCQ_Generation",
+      "model_name": "gemini-3.1-flash-lite",
+      "prompt_id": "MCQ_v1.1",
+      "prompt_file": "mcq_master_prompt_v1.1.txt",
+      "file_prefix": "MCQ",
+      "rate_limit_delay": 10,
+      "temperature": 0.7,
+      "max_output_tokens": 12000,
+      "top_p": 0.95
+    },
+    {
+      "task_name": "FR_Generation",
+      "model_name": "gemini-3.1-flash-lite",
+      "prompt_id": "FR_v0.3",
+      "prompt_file": "fr_master_prompt_v0.3.txt",
+      "file_prefix": "FR",
+      "rate_limit_delay": 10,
+      "temperature": 0.7,
+      "max_output_tokens": 12000,
+      "top_p": 0.95
+    }
+  ]
+}

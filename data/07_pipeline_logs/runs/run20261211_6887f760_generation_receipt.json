@@ -1,0 +1,106 @@
+{
+  "pipeline_id": "pipe_q_gen_v00",
+  "run_id": "run20261211_6887f760",
+  "llm_pass": "generation",
+  "status": "SUCCESS",
+  "timestamp_end": "2026-12-11T14:16:25.909840+00:00",
+  "calls_file": "run20261211_6887f760_generation_calls.jsonl",
+  "actuals": {
+    "api_calls": 33,
+    "strategies_run": [
+      "EX",
+      "FR",
+      "MCQ"
+    ],
+    "models_used": [
+      "gemini-3.1-flash-lite"
+    ],
+    "chapters_processed": 66,
+    "tokens": {
+      "1_input_template": 41547,
+      "2_input_payload": 511692,
+      "3_input_cached_actual": 0,
+      "4_output_candidates": 28386,
+      "5_total_tokens": 581625,
+      "6_thinking_actual": 0,
+      "7_other_processing": 0,
+      "8_tool_use_prompt": 0
+    },
+    "quarantined": {
+      "dto_construction": 1
+    },
+    "failed_calls": {
+      "response_unparseable": 2
+    },
+    "calls_failed": 2,
+    "all_rejected_calls": 0,
+    "by_question_type": {
+      "EX": {
+        "calls": 11,
+        "written": 43,
+        "rejected": 0,
+        "generated": 43,
+        "failed": 1
+      },
+      "MCQ": {
+        "calls": 11,
+        "written": 48,
+        "rejected": 1,
+        "generated": 49,
+        "failed": 1
+      },
+      "FR": {
+        "calls": 11,
+        "written": 56,
+        "rejected": 0,
+        "generated": 56
+      }
+    },
+    "calls_needing_attention": [
+      {
+        "call_id": "call_64245e7a",
+        "question_type": "EX",
+        "location": [
+          "prisoner_of_azkaban_chapter_21.txt",
+          "prisoner_of_azkaban_chapter_22.txt"
+        ],
+        "cause": "response_unparseable",
+        "lost": null,
+        "out_of": null
+      },
+      {
+        "call_id": "call_889a0885",
+        "question_type": "MCQ",
+        "location": [
+          "prisoner_of_azkaban_chapter_13.txt",
+          "prisoner_of_azkaban_chapter_14.txt"
+        ],
+        "cause": {
+          "dto_construction": 1
+        },
+        "lost": 1,
+        "out_of": 5
+      },
+      {
+        "call_id": "call_46e10a49",
+        "question_type": "MCQ",
+        "location": [
+          "prisoner_of_azkaban_chapter_17.txt",
+          "prisoner_of_azkaban_chapter_18.txt"
+        ],
+        "cause": "response_unparseable",
+        "lost": null,
+        "out_of": null
+      }
+    ],
+    "records_generated": 148,
+    "records_sent": null,
+    "records_written": 147,
+    "records_rejected": 1,
+    "batch_loss_count": null,
+    "batch_loss_by_cause": null,
+    "record_accounting_consistent": true,
+    "rejection_rate": 0.006756756756756757,
+    "strategy_stops": {}
+  }
+}

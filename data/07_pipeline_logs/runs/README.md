@@ -7,7 +7,8 @@ must tolerate fields that did not exist when an older receipt was written.
 
 - `test*`: trial runs, written to `data/trial/` and not tracked.
 
-Empty before the first book run. Everything prior was pipeline development:
+First book run: `run20261211_6887f760` (11 Dec 2026): BOOK_3, all chapters,
+EX/FR/MCQ, 147 questions. Development runs before it were not kept: they were
 single-chapter runs producing one to six questions, under naming conventions
 that predate the current scheme.
 
