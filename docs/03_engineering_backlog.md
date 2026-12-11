@@ -81,6 +81,7 @@
   - ~83 output tokens per call, so generation is negligible; variance is provider-side
     (queueing / time-to-first-token), consistent with LLM latency as a soft target
 - [ ] Evaluate caching strategy for repeated embeddings
+- [ ] **Gemini implicit caching in the book run** — observed in trials: 2 hits in ~75 generation receipts (4,037 and 10,163 cached input tokens; 11 Dec trial: 10,163 of 12,740), zeros otherwise. Not guaranteed by Google and no published lifetime; hits favour requests sharing a long prefix sent close together. The book run sends many back-to-back generation calls starting with the same template, so measure the cached share per pass ("↳ of which cached") and use it in the run's cost figures. Prompt order (fixed template first, chapter text last) is what makes the prefix cacheable; keep it that way.
 - [X] Optimize Dockerfile dependency resolution and layer bloat (Immediate Fix)
   - Enforce --extra-index-url https://download.pytorch.org/whl/cpu on secondary requirements installation to prevent pip from pulling default GPU/CUDA binaries.
   - Chain Hugging Face cache purging (rm -rf /root/.cache/huggingface) directly within the model-baking layer execution block to minimize disk image footprints and VM I/O thrashing.
@@ -126,7 +127,7 @@
   - Done (Dec 2026): `start_run` helper (the caller mints the run id and attaches logging); flows renamed as passes (`generation_pass`, `enrichment_pass`); passes return a `PassResult` with a `PassStatus` (enrichment judged against its input set)
   - Done (Dec 2026): `run_question_pipeline` parent flow (dispatch table of passes, run status = worst of the passes, stop on an empty pass, summary line); run-level CLI helpers in `generate_questions.py` — `resolve_run_dirs` (trial folders created, real folders checked once), `add_generation_args` (shared arguments), `run_cli` (passes main's exit code through; 1 crash, 130 Ctrl+C), exit-code constants, `EXIT_CODE_BY_STATUS` (0/3/4) and `EXIT_CODES_HELP`
   - Done (Dec 2026): orchestrator `main()` (arguments → folders → `start_run` → flow → exit code from the run status; exit codes in `--help`). Trial run hit Gemini 503s throughout: the failure path ran as designed (quarantine, receipt, lex and semantic skipped, run FAILED)
-  - Remaining: a successful trial through all three passes (`--books BOOK_3 --tasks FR_Generation --limit 2 --trial`); module `__main__`s as trial-only smoke tests, wrapped in `main()`; design change #4 status and docs
+  - Done (Dec 2026) Trial run 11 Dec (BOOK_3, FR, limit 2): SUCCESS, 5 → 5 → 5, exit 0; the run’s log file covers all three passes. (`--books BOOK_3 --tasks FR_Generation --limit 2 --trial`); module `__main__`s as trial-only smoke tests, wrapped in `main()`; design change #4 status and docs
   - With the smoke-test change: generation's `main()` switches to `resolve_run_dirs` and `run_cli`; remove the import-time `mkdir` loop in `generate_questions.py` (marked TODO in the code: it creates the real folders on every import, including tests and trial runs, and hides the missing-folder check); check `enrich_questions.py` for the same pattern
   - Skipping on empty input is required, not optional: `enrichment_pass` raises on an empty `dto_list`, so without the skip an empty generation output would crash the run instead of ending it as FAILED
   - After the run, a person decides: move to validation, halt, or re-run (manual for now; could be automated from the run status later)
@@ -142,7 +143,7 @@
   The remaining question is which should be the single source of truth: `prompt_id` or the filename. The safer approach is to make `prompt_id` authoritative and derive the filename from it. That way, a mismatch fails immediately when the code loads, rather than silently changing the version recorded in receipts.
 
   The downside is that this would require renaming the existing prompt files, and the notebooks currently reference those paths directly. Make this change the next time the notebooks are updated.
-  
+
   `generation_strategy_version` still has no mechanism. Likely warrants an ADR.
 
 - [ ] **Category vs. answer type — two different dimensions in one field.** `llm_predicted_category` currently mixes two different things: the **content category** (e.g. "Character Detail") and the **answer type** (e.g. "Number/Year"). These can conflict. For example, a question with the answer `47` was labelled "Character Detail", leaving no indication that the answer is numeric. The proposed fix is to split them:
@@ -167,7 +168,7 @@
 ### Artifact storage
 - [ ] **Directory layout** — move to per-run folder for operational artifacts: `07_pipeline_logs/runs/{run_id}/` holding manifest, log, receipt. Generated questions stay in `08_generated/` (data vs. metadata have different lifecycles; logs may be pruned, data is consumed downstream).
 - [X] **Job-level log** one row per API call: `job_id`, `batch_id`, `run_id` model, versions, token breakdown, `finish_reason`, hyperparameters, timestamp, question count. Delivered as `{run_id}_{llm_pass}_calls.jsonl` (commits 7–8), with `GenerationCallEntry` / `EnrichmentCallEntry` in `core/telemetry.py` as the shapes. Per-pass rather than one appended file at top level, since `llm_pass` in the filename is what stops one pass overwriting another. The receipt derives its totals from this file at write time, so the two levels cannot disagree.
-- [ ] **Run-level delta report** — reconcile planned (manifest) against produced (questions jsonl) against accounted (calls jsonl). The receipt's record counts are a breakdown, not a check: `records_rejected` is derived as the remainder, so the identity cannot disagree with itself. Comparing against what actually reached disk is the only check that can fail.      
+- [ ] **Run-level delta report** — reconcile planned (manifest) against produced (questions jsonl) against accounted (calls jsonl). The receipt's record counts are a breakdown, not a check: `records_rejected` is derived as the remainder, so the identity cannot disagree with itself. Comparing against what actually reached disk is the only check that can fail.
   - **Per-chapter coverage by question type** — the gap the loss accounting cannot see. A generation call sends a batch of chapters (default 2) in one request; if it succeeds but every question cites one chapter, the other chapter gets no questions of that type, yet nothing was *lost* (generated = written + rejected still holds), so the call never appears in "calls needing attention". Check: count written questions per chapter (via `source_reference`) per type against the chapters each call was sent (`source_files`). `source_reference` is the LLM's claim (ADR-P2-027, option A), so treat a gap as a signal to inspect, not as accounting. Raised Dec 2026 while designing the attention list; for the first book run, check it in the review notebook (a group-by over the questions file) and let that decide whether it earns a place in the report
 - [ ] **One questions file per run** (`{run_id}_generation_questions.jsonl` via `build_run_artifact_path`) instead of one per call; records already carry question_type, syn_id, source_reference. Update enrichment's standalone input and the report's output-artifacts line
 - [ ] **Master run summary across passes** — built with the orchestrator (pending design change #4); per-pass reports stay until then
@@ -176,7 +177,7 @@
 - [X] **Migrate pipeline LLM calls to google-genai** (done Nov 2026; `probe_api.py` — confirm) — `generate_questions.py` (rebuild the 503-only retry policy without `google.api_core.retry`) and `probe_api.py` (redesign around the new retry approach). Ideally on the shared LLM core (see §3). Unblocks removing `google-generativeai` (§9)
 - [ ] **Cross-strategy pacing gap** — rate-limit delay only paces within a strategy (`i` resets per question type), so the first job of each strategy fires immediately after the previous strategy's last call. Limits are per-key across all calls: loop position ≠ time since last call. Proper fix: elapsed-time pacing at every call site. Low priority at 10 RPM. (TODO also in `generate_questions.py`)
 - [X] Rename `fr_master_prompt._v0.2.txt` — stray dot before `_v0.2`
-- [ ] **Enrichment writes no log file** — only generation calls `configure_file_logging`, so enrichment's Prefect output reaches the UI and terminal but nothing on disk. Belongs to the orchestrator, which should set logging up once for all three passes, same as the manifest.
+- [X] **Enrichment writes no log file** — only generation calls `configure_file_logging`, so enrichment's Prefect output reaches the UI and terminal but nothing on disk. Belongs to the orchestrator, which should set logging up once for all three passes, same as the manifest.
 - [ ] **Enrichment writes no manifest** — generation does. An enrichment pass's plan is the previous pass's receipt, so there is nothing new for a per-pass manifest to declare; one run-level manifest covering all three passes is the orchestrator's job. `save_run_manifest` would also currently crash on an enrichment strategy — it pops `json_response_schema` by name, and enrichment configs carry `input_dto` / `output_dto`, which are classes and not JSON-serializable.
 - [ ] **`retrive_dto_from_jsonl_file` is only called with a hardcoded path** and builds `DraftQuestion` only, so it reads generation output and cannot reload a later pass's checkpoint. Both block `--resume`.
 - [ ] Rename `retrive_dto_from_jsonl_file` → `retrieve_...` (typo)
@@ -204,7 +205,7 @@
 - [ ] `save_run_completion` accounting against a fabricated calls file (unit level) — currently covered only through the flow tests
 
 ## 9. Dependencies & Security
- 
+
 ### Done
 - [X] Runtime LLM service migrated to `google-genai` (PR #10); runtime `requirements.txt` switched (`google-genai==2.30.1`, `pydantic==2.14.1`)
 - [X] Dependabot: urllib3 2.8.0, dulwich 1.2.9, tornado 6.5.9, Mako 1.4.2 (#294), hydra-core, apprise 1.11.0 (#298)
@@ -224,7 +225,7 @@
 
 
 ## 10. Deployment
- 
+
 ### Done (Oct 2026)
 - [X] Deployed `sve:tracer-genai-20261017` — minimal-change hotfix on the existing tracer code (google-genai `llm_service`, requirements swap, `types.py` → `game_types.py`); smoke-tested locally and on the VM
 - [X] Fixed latent `game_app/types.py` stdlib shadowing (exposed when the old SDK's startup side effect was removed)
@@ -240,7 +241,7 @@
 - [ ] Consider `--restart unless-stopped` for the runtime container
 - [ ] Standing practice: tag images with commit hash + OCI revision label; one `DEPLOYMENTS.md` entry + freeze file per deploy
 ---
- 
+
 ## 11. Notebooks & Research
 - [X] **Tracer lab** (`tracer_nlp_lab_v0.py`) — frozen as the tracer-stage record (ADR-P2-025): tracer-era DTOs vendored, only the API call swapped to google-genai
 - [ ] **Runtime demo notebook** (`00_runtime_evaluation_walkthrough`) — tightly coupled to the lab; delink (warmup + judge → `llm_service`, drop the gRPC cleanup cell) (confirm status)
