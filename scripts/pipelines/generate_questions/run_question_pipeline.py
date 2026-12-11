@@ -9,14 +9,16 @@ them with multiple LLM passes.
  This module orchestrates the end-to-end flow of generating trivia questions and enriching
  them with multiple LLM passes.
 
-RUN (from the repo root):
-    Trial (real API, writes to data/trial/; run id starts with "test"):
-    python -m scripts.pipelines.generate_questions.run_question_pipeline --books BOOK_3 --tasks FR_Generation --limit 2 --trial
+RUN (from the repo root), against a dedicated Prefect server:
+    1. Terminal 1, leave running:   prefect server start        (UI: http://127.0.0.1:4200)
+    2. Terminal 2, this session:    export PREFECT_API_URL=http://127.0.0.1:4200/api
+    3. Terminal 2:
+    python -m scripts.pipelines.generate_questions.run_question_pipeline --books BOOK_3; echo "exit: $?"
+    Check the startup lines: "Starting temporary server" means step 2 was missed.
+    Why: run history persists in the UI, and Ctrl+C exits 130. Under the temporary
+    server, Ctrl+C also stops the server and the run exits 1.
 
-    Real run (writes to the real tree):
-    python -m scripts.pipelines.generate_questions.run_question_pipeline --books BOOK_3
-
-    Exit code of the last run: echo $?
+    Exit code: read it on the same line (; echo "exit: $?"); a later command overwrites $?.
 
 EXIT CODES (also shown by --help; defined in generate_questions.EXIT_CODES_HELP):
     0 SUCCESS · 1 crash · 2 bad arguments · 3 PARTIAL · 4 FAILED · 130 Ctrl+C
