@@ -2,7 +2,8 @@
 
 ## Now / Next
 1. Pipeline orchestrator, full chain only (§8; pending design change #4) — in progress
-2. First full book run, through the orchestrator
+2. ~~First full book run, through the orchestrator~~ — done 11 Dec 2026 (`run20261211_6887f760`, BOOK_3, 147 questions)
+2a. Book 3 review, gap re-runs and checks before Books 4 and 7 (§8, "Before Books 4 and 7")
 3. Hiring signal: CI on main, README (+ architecture diagram) and GitHub profile (§13; Execution plan, Sprint 2.5)
 4. Narrow model fix, minimal FastAPI on the VM, deploy from main (§3, §10; Execution plan, Sprint 2.5)
 5. ⏸ Deliberate pause. After it: model contract stage (2.6), validation pipeline v0 (2.7), claim decomposition E6 (2.8), stateless runtime + Cloud Run (2.9)
@@ -81,7 +82,7 @@
   - ~83 output tokens per call, so generation is negligible; variance is provider-side
     (queueing / time-to-first-token), consistent with LLM latency as a soft target
 - [ ] Evaluate caching strategy for repeated embeddings
-- [ ] **Gemini implicit caching in the book run** — observed in trials: 2 hits in ~75 generation receipts (4,037 and 10,163 cached input tokens; 11 Dec trial: 10,163 of 12,740), zeros otherwise. Not guaranteed by Google and no published lifetime; hits favour requests sharing a long prefix sent close together. The book run sends many back-to-back generation calls starting with the same template, so measure the cached share per pass ("↳ of which cached") and use it in the run's cost figures. Prompt order (fixed template first, chapter text last) is what makes the prefix cacheable; keep it that way.
+- [ ] **Gemini implicit caching** — trials: 2 hits in ~75 generation receipts (4,037 and 10,163 cached input tokens), zeros otherwise; a repeat of the same trial prompt ~30 min later got 0. Book run: **0 cached across 33 back-to-back generation calls**, so the assumption that the fixed template opens every prompt (and so is cacheable) is unverified. Check the first point where two same-type prompts differ; if variable content (chapter names, ids) comes before the template, move it after and measure again. Not guaranteed by Google and no published lifetime, so keep it out of cost estimates until measured
 - [X] Optimize Dockerfile dependency resolution and layer bloat (Immediate Fix)
   - Enforce --extra-index-url https://download.pytorch.org/whl/cpu on secondary requirements installation to prevent pip from pulling default GPU/CUDA binaries.
   - Chain Hugging Face cache purging (rm -rf /root/.cache/huggingface) directly within the model-baking layer execution block to minimize disk image footprints and VM I/O thrashing.
@@ -131,9 +132,29 @@
   - With the smoke-test change: generation's `main()` switches to `resolve_run_dirs` and `run_cli`; remove the import-time `mkdir` loop in `generate_questions.py` (marked TODO in the code: it creates the real folders on every import, including tests and trial runs, and hides the missing-folder check); check `enrich_questions.py` for the same pattern
   - Skipping on empty input is required, not optional: `enrichment_pass` raises on an empty `dto_list`, so without the skip an empty generation output would crash the run instead of ending it as FAILED
   - After the run, a person decides: move to validation, halt, or re-run (manual for now; could be automated from the run status later)
-- [ ] **Dedicated Prefect server for the book run** — run `prefect server start` in its own terminal and point `PREFECT_API_URL` at it, instead of the temporary server each run starts. Gives a persistent UI with run history. Also fixes Ctrl+C: under the temporary server, Ctrl+C stops the server too, Prefect then fails to record the interrupt (`ConnectError: Connection refused`), and that error reaches `run_cli` instead of the `KeyboardInterrupt`, so the run exits as a crash (1) rather than interrupted (130). Recheck Ctrl+C → 130 once the server is separate
-- [ ] **Drift check before the book run** — milestone trigger (`docs/README.md`, Drift check): `python scripts/dev/adr_drift_scope.py f69c64a` for the scope (the last check), compare, fix or schedule, add a row to the drift-check log
+- [X] **Dedicated Prefect server for the book run** (used for the book run, 11 Dec; steps in the orchestrator docstring; Ctrl+C recheck moved to the next section) — run `prefect server start` in its own terminal and point `PREFECT_API_URL` at it, instead of the temporary server each run starts. Gives a persistent UI with run history. Also fixes Ctrl+C: under the temporary server, Ctrl+C stops the server too, Prefect then fails to record the interrupt (`ConnectError: Connection refused`), and that error reaches `run_cli` instead of the `KeyboardInterrupt`, so the run exits as a crash (1) rather than interrupted (130). Recheck Ctrl+C → 130 once the server is separate
 - [ ] **E6 claim decomposition** — parked until after the book run. Decision grid in `notebooks/02_research/09_claim_decomp/claim_decomposition_plan.md`; no dependency on generation blocks the book run (plan § 4), so the gates run on the book run's output
+
+### Before Books 4 and 7
+- [X] **First book run** (11 Dec 2026): `run20261211_6887f760`, BOOK_3, all chapters, EX/FR/MCQ. SUCCESS, 147 → 147 → 147, exit 0, ~12 min, ~699k tokens (generation 582k). Losses all in generation: 2 unparseable responses (EX ch 21–22, MCQ ch 17–18), 1 rejected record (`dto_construction`, MCQ ch 13–14). Logs and receipts in git, questions in DVC (`data/08_generated.dvc`). Latency, not RPM, set the pace
+- [ ] **Review Book 3's evidence**
+  - The 2 unparseable responses (quarantine file, local only): what broke the JSON at the reported position; `finish_reason` (truncated or not); random slip or systematic (e.g. unescaped quotes in MCQ options / EX answers)
+  - The 1 rejected record: which field or rule failed
+  - Per-chapter coverage by question type (Observability item, "Per-chapter coverage"), in the review notebook
+  - Quick quality read of hints and explanations (spoilers, false claims) before generating more books
+  - Prompt openings: why 0 cached (Performance item, "Gemini implicit caching")
+- [ ] **Re-run Book 3's two gaps**, as separate runs (one run with both would duplicate questions): `--books BOOK_3 --tasks EX_Generation --chapters 21 22` and `--books BOOK_3 --tasks MCQ_Generation --chapters 17 18`. Then `dvc add data/08_generated` and `dvc push`, and record the dataset's composition in `data/07_pipeline_logs/runs/README.md` ("BOOK_3 = run20261211_6887f760 + <re-run ids>")
+- [ ] **Drift check** — milestone trigger (`docs/README.md`, Drift check), run after the book run to use a quiet API window: `python scripts/dev/adr_drift_scope.py f69c64a` for the scope, compare, fix or schedule, add a row to the drift-check log. Include:
+  - **Pending design change #2 (structural gate at the producer):** implemented in code. The semantic pass builds `SyntheticStandard` / `SyntheticMCQ` (the classes `core/models.py` labels the Bronze gate) through `output_dto`, with failures quarantined; the book run passed 147/147. Mark it implemented in `04_pending_design_changes.md` with the date and evidence
+  - Its remaining doc actions: amend ADR-P2-011 (still places schema enforcement at the Silver entrance); design doc — invariant "every route into Bronze runs the structural gate", Figure 5, and the Bronze row of the data-tier table ("Raw / Ingestion & Schema Check" is pre-decision)
+  - Check whether records carry `data_tier = bronze`, and whether the field is updated as records move tiers (pending doc, amendments)
+- [ ] **Books 4 and 7: preconditions**
+  - Certified corpus covers BOOK_4 and BOOK_7 (preflight only passes certified chapters); certify them first if not
+  - A `--trial --limit 2` per book against the dedicated server
+  - Token-per-minute and daily limits: longer chapters mean larger prompts, so check TPM, not only RPM
+  - Run one book per run (`--books BOOK_4`, then `--books BOOK_7`)
+- Decision: run Books 4 and 7 **unchanged** unless the review finds a systematic parse-failure cause. Goal: a baseline parse-failure rate across ~100 generation calls (Book 3 alone: 2/33, too few to trust). The structured-output trial (`json_response_schema`, Docs item) comes after, measured against that baseline
+- [ ] **Ctrl+C → exit 130 under the dedicated server** — recheck on a trial run (under the temporary server it exits 1, see the server item)
 
 ### Open decisions
 - [ ] **Handoff between passes in the orchestrator: in memory or file-first?** Pending design change #1 makes files the default handoff. Passing DTOs in memory is what exists today and is less work, but it would give two handoff paths, and a mismatch between what a pass read and what is on disk would be hard to trace. Reading a lex checkpoint back also needs `retrive_dto_from_jsonl_file` to build more than `DraftQuestion`. Decide when building the orchestrator.
