@@ -143,18 +143,21 @@
   - Per-chapter coverage by question type (Observability item, "Per-chapter coverage"), in the review notebook
   - Quick quality read of hints and explanations (spoilers, false claims) before generating more books
   - Prompt openings: why 0 cached (Performance item, "Gemini implicit caching")
-- [ ] **Re-run Book 3's two gaps**, as separate runs (one run with both would duplicate questions): `--books BOOK_3 --tasks EX_Generation --chapters 21 22` and `--books BOOK_3 --tasks MCQ_Generation --chapters 17 18`. Then `dvc add data/08_generated` and `dvc push`, and record the dataset's composition in `data/07_pipeline_logs/runs/README.md` ("BOOK_3 = run20261211_6887f760 + <re-run ids>")
+- [ ] **Re-run Book 3's two gaps**, as separate runs (one run with both would duplicate questions): `--books BOOK_3 --tasks EX_Generation --chapters 21 22` and `--books BOOK_3 --tasks MCQ_Generation --chapters 17 18`. Run them after the output and staging change, so they use the new layout; promotion records the dataset's composition in `bronze/promotions.jsonl`. Then `dvc add data/08_generated` and `dvc push`
 - [ ] **Drift check** — milestone trigger (`docs/README.md`, Drift check), run after the book run to use a quiet API window: `python scripts/dev/adr_drift_scope.py f69c64a` for the scope, compare, fix or schedule, add a row to the drift-check log. Include:
   - **Pending design change #2 (structural gate at the producer):** implemented in code. The semantic pass builds `SyntheticStandard` / `SyntheticMCQ` (the classes `core/models.py` labels the Bronze gate) through `output_dto`, with failures quarantined; the book run passed 147/147. Mark it implemented in `04_pending_design_changes.md` with the date and evidence
   - Its remaining doc actions: amend ADR-P2-011 (still places schema enforcement at the Silver entrance); design doc — invariant "every route into Bronze runs the structural gate", Figure 5, and the Bronze row of the data-tier table ("Raw / Ingestion & Schema Check" is pre-decision)
   - Check whether records carry `data_tier = bronze`, and whether the field is updated as records move tiers (pending doc, amendments)
+- [ ] **Models refactor** (pending design change #9 C): one Bronze class per format with source-neutral names (delete `LegacyStandard` / `LegacyMCQ`), `VALIDATION_REGISTRY` without the source level, rename `BaseQuestion`, enforce or reword `llm_predicted_category` / `llm_predicted_difficulty`; tests. Confirm Book 3 records hold no class names first
+- [ ] **Output and staging** (#9 A): one file per pass per run; `checkpoints/` · `output/` · `bronze/` with the last pass chosen by position in `steps()`; `promote_run.py` (4 checks, move, `promotions.jsonl`) with tests on invented data
+- [ ] **Migrate Book 3** to the new layout (throwaway script), then run its gap re-runs and promote all three runs
 - [ ] **Books 4 and 7: preconditions**
   - Certified corpus covers BOOK_4 and BOOK_7 (preflight only passes certified chapters); certify them first if not
   - A `--trial --limit 2` per book against the dedicated server
   - Token-per-minute and daily limits: longer chapters mean larger prompts, so check TPM, not only RPM
   - Run one book per run (`--books BOOK_4`, then `--books BOOK_7`)
 - Decision: run Books 4 and 7 **unchanged** unless the review finds a systematic parse-failure cause. Goal: a baseline parse-failure rate across ~100 generation calls (Book 3 alone: 2/33, too few to trust). The structured-output trial (`json_response_schema`, Docs item) comes after, measured against that baseline
-- [ ] **Ctrl+C → exit 130 under the dedicated server** — recheck on a trial run (under the temporary server it exits 1, see the server item)
+- [X] **Ctrl+C → exit 130 under the dedicated server** — recheck on a trial run (under the temporary server it exits 1, see the server item)
 
 ### Open decisions
 - [ ] **Handoff between passes in the orchestrator: in memory or file-first?** Pending design change #1 makes files the default handoff. Passing DTOs in memory is what exists today and is less work, but it would give two handoff paths, and a mismatch between what a pass read and what is on disk would be hard to trace. Reading a lex checkpoint back also needs `retrive_dto_from_jsonl_file` to build more than `DraftQuestion`. Decide when building the orchestrator.

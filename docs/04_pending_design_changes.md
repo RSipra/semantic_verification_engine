@@ -19,6 +19,7 @@ expensive part to reconstruct.
 | 6 | What makes a dataset Production_Blue | Open |
 | 7 | `chunk` and `batch` used interchangeably | Decided |
 | 8 | Source attribution check in validation | Open |
+| 9 | Producer output, staging and the Bronze gate (with model cleanup) | Decided; A and C before Books 4 and 7 |
 
 ---
 
@@ -551,6 +552,76 @@ turn the attribution claim into a verified fact.
 - [ ] **Code — attribution check:** E2 segment matching against each batch
       chapter; compare the best match with `source_reference`.
 - [ ] **Update design doc:** add the check to the validation layer description.
+
+## 9 · Producer output, staging and the Bronze gate
+
+**Status:** Decided. A and C are built before Books 4 and 7; B is a rule; the legacy importer waits for the orchestrator modes (#4)
+**Date:** 2026-12-14
+**Related:** #1 (file-first handoff), #2 (gate at the producer), #4 (run modes), E6 (claim decomposition)
+
+Three parts that depend on each other: **A** decides where a run's output goes and how it reaches validation; **B** keeps A stable when the chain changes; **C** keeps the Bronze class simple enough that B is cheap.
+
+### Why now
+
+The first book run (`run20261211_6887f760`) wrote ~60 files (one per batch, all passes in `data/08_generated/`), and Book 3 already needs two gap re-runs. A book is therefore several runs, and the file count grows with batches × passes × runs. With only Book 3 on disk, this is the cheapest point to change the layout.
+
+### A · Output and staging
+
+```text
+data/08_generated/
+    checkpoints/   output of every pass except the last: written by the pipeline, never moved
+    output/        output of the last pass: finished, waiting for a person's decision
+    bronze/        promoted runs + promotions.jsonl
+```
+
+1. **One file per pass per run** (`{run_id}_{llm_pass}...jsonl`) instead of one per batch. The backlog's "one questions file per run" item, applied to every pass.
+2. **Folder by position, not by name.** The last step in the orchestrator's `steps()` writes to `output/`; every earlier step writes to `checkpoints/`. Nothing names "semantic", so adding or reordering a producer pass needs no change here.
+3. **Checkpoints never move.** Resume and the enrichment-only mode (#4) read them from one place.
+4. **Promotion is the "move to validation" decision.** After reading a run's results, a person runs `promote_run.py <run_id> --reason "..."`. Minimal checks, each blocking one manual mistake:
+   - a real run (`run` prefix, not `test`);
+   - not already promoted;
+   - the final pass's status is not FAILED;
+   - the record count matches that pass's receipt (catches a missing or truncated file).
+   Then it **moves** `output/{run_id}_...` to `bronze/{run_id}.jsonl` and appends a line to `bronze/promotions.jsonl` (run id, date, books, reason). Move, not copy: one place per file; DVC versions the folder.
+5. **`promotions.jsonl` is the dataset's composition** ("BOOK_3 = the book run + two re-runs") and the authority on where a promoted run lives. Receipts keep the path the run was written to and are not rewritten.
+6. **Re-runs are ordinary runs** with a narrow request (`--tasks ... --chapters ...`), promoted with a reason.
+7. **Validation reads `bronze/*.jsonl`.** One folder, one file per accepted run: append-only at the file level, so a bad run can be removed by deleting one file. Duplicate removal and kill lists stay in Silver.
+8. **Deferred** until validation v0, or until a mistake shows they are needed: scope checks (records within the run's request, gaps explained by the receipt) and the overlap check against Bronze (no (chapter, type) pair or `syn_id` already present).
+
+Why a folder, not one appended file: a crash mid-append would damage the file holding every run, removing a run would mean rewriting it, and DVC would store a full copy on each append.
+
+### B · Adding a pass
+
+1. **The Bronze gate is the last producer pass's `output_dto`**, by construction: no separate check has to "match" it.
+2. **Before adding a stage, decide: before or after Bronze.** Test: does it *create or change* the question's content (authoring: before Bronze) or *describe or check* content that exists (deriving: after Bronze)?
+3. **After Bronze:** no change to the producer chain or the gate. It runs on the Bronze → Silver side as its own step, separate from the check steps around it, and can reuse the enrichment machinery (prompt version, quarantine, receipts).
+   - Claim decomposition (E6) is **after Bronze**: its quality check runs only when the RAG triad passes, and the triad runs on Bronze records. Whether generation states the answer's shape (or claims) is an E6 Gate 2 arm, not a placement change.
+4. **Before Bronze:** the new pass becomes the last step, so its output class becomes the gate. Its new fields start **Optional**, and become Required only once every book has been re-run or backfilled; otherwise older Bronze runs and legacy rebuilds fail.
+5. Every route into Bronze runs the same gate (#2's invariant).
+
+### C · Models
+
+The source split (legacy vs synthetic) is a difference in **behaviour** (which checks validation runs), not in **shape**: `LegacyStandard` and `SyntheticStandard` are both `pass` over `BaseQuestion`, the source rules live in `DraftQuestion`'s validators, and Silver and Gold already use one class for both sources. The split survives only as `VALIDATION_REGISTRY` keys. Standard vs MCQ *is* a shape difference (4 required `mcq_options`) and stays.
+
+1. **One Bronze class per format.** Source-neutral names (e.g. `BronzeStandard` / `BronzeMCQ`); delete `LegacyStandard` / `LegacyMCQ`. No code uses `isinstance` on them; the references are names in `pipeline_config.py`, docstrings, the registry and `07-2_legacy_val_v0.ipynb`. `tracer_models_v0.py` is the frozen tracer: leave it.
+2. **`VALIDATION_REGISTRY`:** drop the `QuestionSource` level (tier × type).
+3. **Validation branches on `question_source`** where checks differ (e.g. grounding against `source_quote` applies to synthetic only).
+4. **Rename `BaseQuestion`** (e.g. `EnrichedQuestion`): it is the end of the producer chain, not a base. Choose this name and the Bronze names together.
+5. **Keep the source-conditional pattern** (Optional fields, required per source by a validator): legacy genuinely lacks `syn_id`, `source_reference`, `source_quote`. Trigger to revisit: if validation code fills up with `is not None` checks, switch to sibling classes chosen by `question_source`.
+6. **Fix a gap:** `llm_predicted_category` and `llm_predicted_difficulty` are described as "Required for synthetic" but `validate_source_metadata` does not enforce them. Enforce (if all Book 3 records have them) or reword the descriptions.
+7. **Book 3 is unaffected** if records store field values only (`model_dump()`); confirm with `grep -l "SyntheticStandard" data/08_generated/*`.
+
+**Legacy importer** (later, with the orchestrator modes in #4). Legacy rows enter through a separate module that converts each row into a valid `DraftQuestion` (`question_source = legacy`, `original_question_id`, the `'legacy'` placeholder for `generation_prompt_version`, synthetic-only fields left `None`). No LLM calls. The orchestrator then runs `steps()[1:]` (lex, semantic) with the importer as the first input: the "start mid-chain" mode. The `'legacy'` placeholder logic moves from `DraftQuestion` into the importer. A raw-input model for the Phase 1 data, if needed, stays private to the importer. The mode is additive: full-chain runs and their tests are unchanged.
+
+### Actions
+
+- [ ] **C · Models refactor** (before Books 4 and 7): items 1–6; tests (existing suites pass after the rename; one test that a legacy-shaped `DraftQuestion` reaches the Bronze class)
+- [ ] **A · Output and staging** (before Books 4 and 7): one file per pass per run; folders by position; `promote_run.py` with tests on invented data
+- [ ] **Migrate Book 3** to the new layout (throwaway script): merge the 9 semantic batch files into one `output/` file, move generation and lex files to `checkpoints/`
+- [ ] **Promote** Book 3 and its gap re-runs; then Books 4 and 7 as they are run
+- [ ] **Docs:** design doc (P2 data lifecycle table, Figure 5, invariants) with #2; ADR for staging and promotion, or fold into the validation ADR
+- [ ] **Later, with #4:** the legacy importer and the start-mid-chain mode
+- [ ] **Later, with validation v0:** validation reads `bronze/*.jsonl`; add scope and overlap checks if needed
 
 ## Amendments to existing entries
 
