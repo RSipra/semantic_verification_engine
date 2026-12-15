@@ -11,6 +11,7 @@ Design records for the Semantic Verification Engine (SVE): what was decided, why
 | [04_pending_design_changes.md](04_pending_design_changes.md) | Design changes decided in principle but not yet built |
 | [adrs/](adrs/) | Architecture Decision Records (ADRs), one per decision |
 | [adrs/ADR_SCOPE_MAP.md](adrs/ADR_SCOPE_MAP.md) | Which code each ADR governs (the single source for ADR scope) |
+| [run_reviews/](run_reviews/) | Judgement on each real pipeline run: losses by cause, the decision, re-runs and fixes |
 | [archive/](archive/) | Superseded Phase 1 material, kept for history |
 
 > **Working trackers** (updated continuously during active development, often in the same commit as the code): execution plan, engineering backlog, pending design changes.

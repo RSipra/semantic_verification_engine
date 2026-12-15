@@ -587,6 +587,8 @@ data/08_generated/
 6. **Re-runs are ordinary runs** with a narrow request (`--tasks ... --chapters ...`), promoted with a reason.
 7. **Validation reads `bronze/*.jsonl`.** One folder, one file per accepted run: append-only at the file level, so a bad run can be removed by deleting one file. Duplicate removal and kill lists stay in Silver.
 8. **Deferred** until validation v0, or until a mistake shows they are needed: scope checks (records within the run's request, gaps explained by the receipt) and the overlap check against Bronze (no (chapter, type) pair or `syn_id` already present).
+9. The promotion decision is documented in a run review (docs/run_reviews/): reasoning, losses by cause, re-runs required. One review per book run and its re-runs.
+10. Each promotions.jsonl line carries a review field: the path of the review that justified it.
 
 Why a folder, not one appended file: a crash mid-append would damage the file holding every run, removing a run would mean rewriting it, and DVC would store a full copy on each append.
 

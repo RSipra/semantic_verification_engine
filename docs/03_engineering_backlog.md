@@ -82,7 +82,7 @@
   - ~83 output tokens per call, so generation is negligible; variance is provider-side
     (queueing / time-to-first-token), consistent with LLM latency as a soft target
 - [ ] Evaluate caching strategy for repeated embeddings
-- [ ] **Gemini implicit caching** — trials: 2 hits in ~75 generation receipts (4,037 and 10,163 cached input tokens), zeros otherwise; a repeat of the same trial prompt ~30 min later got 0. Book run: **0 cached across 33 back-to-back generation calls**, so the assumption that the fixed template opens every prompt (and so is cacheable) is unverified. Check the first point where two same-type prompts differ; if variable content (chapter names, ids) comes before the template, move it after and measure again. Not guaranteed by Google and no published lifetime, so keep it out of cost estimates until measured
+- [ ] **Gemini implicit caching** — the book run got 0 cached across 33 generation calls, as expected: prompts open with the template, and templates (768–1,684 tokens) are below the implicit-caching minimum, while chapter text varies by call within a type (run review 2026-12-11, finding 6). Trial hits came from re-sending the same chapters minutes apart. Caching chapter text needs chapter-first prompts and a chapter-major loop (E5, and the TODO in `make_api_call`), after a prompt-order experiment. Keep caching out of cost estimates until then
 - [X] Optimize Dockerfile dependency resolution and layer bloat (Immediate Fix)
   - Enforce --extra-index-url https://download.pytorch.org/whl/cpu on secondary requirements installation to prevent pip from pulling default GPU/CUDA binaries.
   - Chain Hugging Face cache purging (rm -rf /root/.cache/huggingface) directly within the model-baking layer execution block to minimize disk image footprints and VM I/O thrashing.
@@ -137,12 +137,16 @@
 
 ### Before Books 4 and 7
 - [X] **First book run** (11 Dec 2026): `run20261211_6887f760`, BOOK_3, all chapters, EX/FR/MCQ. SUCCESS, 147 → 147 → 147, exit 0, ~12 min, ~699k tokens (generation 582k). Losses all in generation: 2 unparseable responses (EX ch 21–22, MCQ ch 17–18), 1 rejected record (`dto_construction`, MCQ ch 13–14). Logs and receipts in git, questions in DVC (`data/08_generated.dvc`). Latency, not RPM, set the pace
-- [ ] **Review Book 3's evidence**
-  - The 2 unparseable responses (quarantine file, local only): what broke the JSON at the reported position; `finish_reason` (truncated or not); random slip or systematic (e.g. unescaped quotes in MCQ options / EX answers)
-  - The 1 rejected record: which field or rule failed
-  - Per-chapter coverage by question type (Observability item, "Per-chapter coverage"), in the review notebook
-  - Quick quality read of hints and explanations (spoilers, false claims) before generating more books
-  - Prompt openings: why 0 cached (Performance item, "Gemini implicit caching")
+- [ ] **Review Book 3's evidence** — `docs/run_reviews/2026-12-11_book3.md` (losses by cause, findings, decision: accept after re-runs)
+  - [X] The 2 unparseable responses: 1 confirmed (unescaped speech marks in `source_quote`), 1 unknown (error in the truncated part); the same cause confirmed in an FR trial
+  - [X] The 1 rejected record: the model left out `question`
+  - [X] Prompt openings: why 0 cached (Performance item, "Gemini implicit caching")
+  - [ ] Per-chapter coverage by question type (Observability item, "Per-chapter coverage"), in the review notebook
+  - [ ] Quick quality read of hints and explanations (spoilers, false claims) before generating more books
+- [ ] **Quarantine stores the full raw response** (run review finding 3): drop the first/last 1,000-character truncation; `max_output_tokens` already caps the size. `raw_record_truncated` defaults to `False`, with a note that `True` appears only in older entries; a test that a long response is stored in full
+- [ ] **Fix the prompts' JSON examples** (finding 4): new prompt versions per type (FR, MCQ; check EX). Decide whether examples keep book quotes or switch to invented ones
+- [ ] **Structured output** (findings 1, 2, 5; E3): lean output models (only the fields the LLM writes: `question_type`, `llm_predicted_category`, `llm_predicted_difficulty`, `question`, `answer`, `source_reference`, `source_quote`, plus `mcq_options`), sent as `response_schema` when a strategy sets `json_response_schema`; drift-guard test that every output field exists on `DraftQuestion`; reject empty strings in `DraftQuestion` (a schema guarantees presence, not content). Replaces the tracer-era schemas in `pipeline_config.py`
+- [ ] **Trial: fixed prompts + schema** on the chapters that failed (17–18, 21–22, 1–2; all types). Adopt if 0 unparseable, no more rejections than Book 3, quality unchanged on a quick read; else fall back to fixed prompts plus a quoting instruction. Book 3 is the baseline (2/33 calls unparseable, 1/148 records rejected)
 - [ ] **Re-run Book 3's two gaps**, as separate runs (one run with both would duplicate questions): `--books BOOK_3 --tasks EX_Generation --chapters 21 22` and `--books BOOK_3 --tasks MCQ_Generation --chapters 17 18`. Run them after the output and staging change, so they use the new layout; promotion records the dataset's composition in `bronze/promotions.jsonl`. Then `dvc add data/08_generated` and `dvc push`
 - [ ] **Drift check** — milestone trigger (`docs/README.md`, Drift check), run after the book run to use a quiet API window: `python scripts/dev/adr_drift_scope.py f69c64a` for the scope, compare, fix or schedule, add a row to the drift-check log. Include:
   - **Pending design change #2 (structural gate at the producer):** implemented in code. The semantic pass builds `SyntheticStandard` / `SyntheticMCQ` (the classes `core/models.py` labels the Bronze gate) through `output_dto`, with failures quarantined; the book run passed 147/147. Mark it implemented in `04_pending_design_changes.md` with the date and evidence
@@ -156,7 +160,7 @@
   - A `--trial --limit 2` per book against the dedicated server
   - Token-per-minute and daily limits: longer chapters mean larger prompts, so check TPM, not only RPM
   - Run one book per run (`--books BOOK_4`, then `--books BOOK_7`)
-- Decision: run Books 4 and 7 **unchanged** unless the review finds a systematic parse-failure cause. Goal: a baseline parse-failure rate across ~100 generation calls (Book 3 alone: 2/33, too few to trust). The structured-output trial (`json_response_schema`, Docs item) comes after, measured against that baseline
+- Decision (revised 15 Dec, run review 2026-12-11): the review found a systematic parse-failure cause, so Books 4 and 7 run **after** the structured-output trial, on whichever setup it selects. Book 3 is the baseline; Books 4 and 7 give the rates under the new setup
 - [X] **Ctrl+C → exit 130 under the dedicated server** — recheck on a trial run (under the temporary server it exits 1, see the server item)
 
 ### Open decisions
