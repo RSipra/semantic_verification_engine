@@ -59,7 +59,7 @@ Every run also checks the map against the ADR files and the code:
 | P2-020 | `notebooks/02_research/07_qa_validation_workflow/`, `notebooks/01_demos/01_tracer/02_medallion_data_validation.ipynb` |
 | P2-021 | `src/core/models.py` |
 | P2-022 | None (GLiNER tagging not built) |
-| P2-023 | `src/core/models.py`, `scripts/pipelines/generate_questions/generate_questions.py`, `scripts/pipelines/generate_questions/enrich_questions.py`, `scripts/pipelines/generate_questions/prompts/pipeline_config.py`, `src/notebook_support/schemas.py` |
+| P2-023 | `src/core/models.py`, `scripts/pipelines/generate_questions/generate_questions.py`, `scripts/pipelines/generate_questions/enrich_questions.py`, `scripts/pipelines/generate_questions/prompts/pipeline_config.py`, `src/notebook_support/schemas.py`, `scripts/pipelines/generate_questions/prompts/response_schemas.py` |
 | P2-024 | `src/core/models.py`, `src/core/telemetry.py` |
 | P2-025 | `src/notebook_support/tracer_*_v0.py`, `src/notebook_support/tracer_utils.py`, `notebooks/01_demos/01_tracer/` |
 | P2-026 | `scripts/corpus/`, `data/06_books.dvc`, `tests/corpus/`, `scripts/pipelines/generate_questions/generate_questions.py` |

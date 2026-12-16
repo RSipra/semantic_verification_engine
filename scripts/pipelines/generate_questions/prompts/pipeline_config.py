@@ -28,7 +28,7 @@ GenerateContentConfig(thinking_config=...); thinking experiment pending.
 from core.constants import QuestionType
 from core.models import LexDraftQuestion, SyntheticStandard, SyntheticMCQ, DraftQuestion
 import notebook_support.notebook_config as nb_cfg
-from notebook_support.schemas import StandardQuestion, MCQuestion
+from scripts.pipelines.generate_questions.prompts.response_schemas import GenStdResponse, GenMcqResponse
 
 # version of the generation strategy (for reproducibility and tracking)
 GEN_STRATEGY_VERSION = "generation_strategy_v1.0"
@@ -47,7 +47,7 @@ GENERATION_STRATEGY =[
         "prompt_id": "EX_v0.2",
         "prompt_file": nb_cfg.PROMPTS_DIR / "ex_master_prompt_v0.2.txt",
         "file_prefix": "EX",  # prefix to use in naming output files
-        "json_response_schema": list[StandardQuestion],  # standardized schema
+        "json_response_schema": list[GenStdResponse],  # standardized schema
         "rate_limit_delay": 10,   # conservative spacing for the model's free-tier RPM limit
         "temperature": 0.7,
         "max_output_tokens": 12000,
@@ -59,7 +59,7 @@ GENERATION_STRATEGY =[
         "prompt_id": "MCQ_v1.2",
         "prompt_file": nb_cfg.PROMPTS_DIR / "mcq_master_prompt_v1.2.txt",
         "file_prefix": "MCQ",
-        "json_response_schema": list[MCQuestion],  # standardized schema
+        "json_response_schema": list[GenMcqResponse],  # standardized schema
         "rate_limit_delay": 10,  # conservative spacing for the model's free-tier RPM limit
         "temperature": 0.7,
         "max_output_tokens": 12000,
@@ -71,7 +71,7 @@ GENERATION_STRATEGY =[
         "prompt_id": "FR_v0.4",
         "prompt_file": nb_cfg.PROMPTS_DIR / "fr_master_prompt_v0.4.txt",
         "file_prefix": "FR",
-        "json_response_schema": list[StandardQuestion],
+        "json_response_schema": list[GenStdResponse],
         "rate_limit_delay":  10,  # conservative spacing for the model's free-tier RPM limit
         "temperature": 0.7,
         "max_output_tokens": 12000,

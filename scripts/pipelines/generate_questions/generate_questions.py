@@ -819,8 +819,11 @@ def save_run_manifest(run_id: str, pipeline_id: str, active_strategy: list,
         clean = config.copy()
         if isinstance(clean.get('prompt_file'), Path):
             clean['prompt_file'] = clean['prompt_file'].name  # drop folder name
-        # Remove schema class from log (not compatible with json)
-        clean.pop('json_response_schema', None)
+        # The schema is a class (not JSON-serialisable): record its name instead,
+        # so the manifest shows whether the run sent a response schema
+        schema = clean.pop('json_response_schema', None)
+        # e.g. "list[GenStdResponse]"
+        clean["json_response_schema"] = repr(schema) if schema is not None else None
         formatted_strategy.append(clean)
 
     manifest = {
@@ -988,6 +991,11 @@ def make_api_call(client: genai.Client,
     reused result would skip generation while call entries and tokens assume a
     real call. The client input also can't be hashed into a Prefect cache key.
 
+    Response schema: sent only when the strategy dict sets `json_response_schema`
+    (the generation strategies in pipeline_config.py). The enrichment strategies don't set
+    it, so config.get() returns None and they keep plain JSON mode: the same call serves
+    every pass, and each strategy opts in.
+
     Args:
         client: configured genai.Client (from configure_api)
         final_prompt: The finalized prompt string
@@ -1016,6 +1024,7 @@ def make_api_call(client: genai.Client,
         top_p=config.get('top_p', 0.95),
         max_output_tokens=config.get('max_output_tokens', 12000),
         response_mime_type="application/json",
+        response_schema=config.get("json_response_schema"),  # None (not set) → plain JSON mode; see docstring
     )
     # 3. Call API
     try:
