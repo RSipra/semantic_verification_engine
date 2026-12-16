@@ -317,8 +317,6 @@ def append_jsonl(entry: dict | BaseModel, file_path: Path) -> None:
         f.write(json.dumps(entry) + "\n")
 
 # helper to create quarantine entry for a failed record for logging
-# chars of raw response kept in a quarantine entry sliced from start and end plus the truncation marker
-RAW_RESPONSE_EDGE_CHAR_CAP = 1000
 def build_quarantine_entry(run_id: str,
                            question_type: QuestionType,
                            call_id: str,
@@ -329,20 +327,14 @@ def build_quarantine_entry(run_id: str,
                            finish_reason: str|None = None,
                            record_ids: list[str]|None = None,
                            ) -> QuarantineEntry:
-    """ Build quarantine entry record for troubleshooting"""
+    """
+    Build quarantine entry: failure context with evidence for troubleshooting
 
-    # empty response -> no truncation flag
-    if raw_record is None:
-        record = raw_record
-        raw_record_truncated = None
-    # truncate long str response (unparsable)
-    elif isinstance(raw_record, str) and len(raw_record)>RAW_RESPONSE_EDGE_CHAR_CAP*2:
-        record = raw_record[:RAW_RESPONSE_EDGE_CHAR_CAP] + "\n...[truncated]...\n" + raw_record[-RAW_RESPONSE_EDGE_CHAR_CAP:]
-        raw_record_truncated = True
-    #  dict or short str
-    else: # write record
-        record = raw_record
-        raw_record_truncated = False
+    The raw response is stored in full (max_output_tokens already caps its size). Until
+    Dec 2026 long responses kept only their first and last 1,000 characters, which could
+    drop the part a parse error pointed at (run review 2026-12-11, finding 3).
+    raw_record_truncated is None when there is no response, False otherwise.
+    """
 
     return QuarantineEntry(
         run_id = run_id,
@@ -351,10 +343,10 @@ def build_quarantine_entry(run_id: str,
         llm_pass =  llm_pass,
         error = str(error),
         failure_mode= failure_mode,
-        raw_record = record,
+        raw_record = raw_record,
         finish_reason= finish_reason,
         record_ids= record_ids,
-        raw_record_truncated = raw_record_truncated
+        raw_record_truncated = None if raw_record is None else False,
     )
 
 @task # filter for flexibility in case not planning to run all question types in GENERATION_TYPE (default is all)

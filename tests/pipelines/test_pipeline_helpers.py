@@ -193,9 +193,6 @@ def test_extract_json_wrong_shape_raises_value_error(text):
 # =====================================================================================
 # build_quarantine_entry
 # =====================================================================================
-EDGE = gen.RAW_RESPONSE_EDGE_CHAR_CAP
-MARKER = "\n...[truncated]...\n"
-
 
 def make_entry(raw: str | dict | None,
                error: Exception | str = ValueError("boom"),
@@ -210,9 +207,9 @@ def make_entry(raw: str | dict | None,
 @pytest.mark.parametrize("raw", [
     "",                              # empty string
     "x" * 100,                       # short string
-    "a" * EDGE + "b" * EDGE,         # exactly at the boundary (2 * EDGE): kept whole
+    "S" + "MIDDLE" * 2000 + "E",     # long string (12k chars): kept whole, never truncated
     {"syn_id": "q1", "question": "Who?", "answer": None},   # dict: never shortened
-], ids=["empty", "short", "boundary", "dict"])
+], ids=["empty", "short", "long", "dict"])
 def test_quarantine_raw_record_kept_whole(raw):
     entry = make_entry(raw)
     assert entry.raw_record == raw
@@ -224,22 +221,6 @@ def test_quarantine_no_evidence():
     assert isinstance(entry, QuarantineEntry)
     assert entry.raw_record is None
     assert entry.raw_record_truncated is None
-
-
-def test_quarantine_one_over_boundary_drops_middle():
-    entry = make_entry("a" * EDGE + "M" + "b" * EDGE)
-    assert entry.raw_record_truncated is True
-    assert entry.raw_record == "a" * EDGE + MARKER + "b" * EDGE
-
-
-def test_quarantine_long_string_keeps_both_edges():
-    entry = make_entry("S" * EDGE + "MIDDLE" * 1000 + "E" * EDGE)
-    raw = entry.raw_record
-    assert isinstance(raw, str)           # a truncated record is always text (narrows the type)
-    assert len(raw) == 2 * EDGE + len(MARKER)
-    assert raw.startswith("S" * EDGE)
-    assert raw.endswith("E" * EDGE)
-    assert "MIDDLE" not in raw  # pylint: disable=unsupported-membership-test  # str after isinstance
 
 
 def test_quarantine_error_stored_as_text():

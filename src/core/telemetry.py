@@ -20,7 +20,7 @@ from core.constants import QuestionType
 # Enum for the offline generation + enrichment pipeline failure modes
 class FailureMode(str, Enum):
     """
-    Enum definition for quarantine / failure modes used in 
+    Enum definition for quarantine / failure modes used in
     offline question generation (and enrichment) pipeline.
     """
     TRANSPORT = "transport_failure"  # api call failed (transient or fail fast)
@@ -54,7 +54,7 @@ class CallEntry(BaseModel):
 
     Dump with model_dump(mode="json") so the enum serialisesto its value. All
     fields are written, including optional ones set to None — a missing key then
-    means the entry's shape lacks that field, not that it was unset.    
+    means the entry's shape lacks that field, not that it was unset.
     """
     # validator re-runs if a value is reassigned; unknown fields raise
     model_config = ConfigDict(validate_assignment=True, extra='forbid')
@@ -67,7 +67,7 @@ class CallEntry(BaseModel):
     # location where output jsonl saved (only for valid, empty for quarantined call)
     output_file: str | None = None
     # the number of llm records saved in jsonl checkpoint files
-    records_written: int = 0  
+    records_written: int = 0
     # if llm call fails, add failure mode to call entry
     failure_mode: str | None = None
     # flag if all records were rejected (didnt pass dto construction)
@@ -95,14 +95,14 @@ class CallEntry(BaseModel):
 # question generation llm pass
 class GenerationCallEntry(CallEntry):
     """
-    A generation call: one batch (default 2 full chapters at a time) for one question 
+    A generation call: one batch (default 2 full chapters at a time) for one question
     type in a single api call.
 
     Source files are whole chapters by default, or thematic excerpts for a
     thematic run. source_files is how many went into this call.
 
     No records_sent: the model decides how many questions a batch yields, so
-    there is no expected count to compare against.    
+    there is no expected count to compare against.
     """
     batch_id: str
     # from the batch plan, not len(source_files) — a thematic
@@ -128,7 +128,7 @@ class EnrichmentCallEntry(CallEntry):
     - `quarantined` — <what it holds>
     """
     records_sent: int
-    # position of this call's input slice within its pass's partition 
+    # position of this call's input slice within its pass's partition
     # (e.g. MCQ questions split into N question batches for enrichment)
     chunk_index: int
 
@@ -141,13 +141,14 @@ class QuarantineEntry(BaseModel):
     llm_pass: str
     error: str
     failure_mode: FailureMode
-    # evidence as text: the failing record as a dict (dto_construction), or the whole
-    # response as text (response_unparseable, shortened if long); # None when no response exists.
+    # evidence: the failing record as a dict (dto_construction), or the whole
+    # response as text (response_unparseable); # None when no response exists.
     raw_record : str | dict | None = None
     finish_reason: str | None = None  # None if call failed
     # affected records; None for generation call-level failures (no records exist yet)
-    record_ids: list[str] | None = None 
-    # if record was truncated when appending to entry
+    record_ids: list[str] | None = None
+    # None: no response; False: stored in full. True only in entries written before
+    # Dec 2026, when long responses kept their first and last 1,000 characters.
     raw_record_truncated: bool | None = None
 
 
@@ -171,7 +172,7 @@ class StrategyStop(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
     chapters_not_attempted: list[str] = Field(
-        min_length=1, 
+        min_length=1,
         description="Chapter file names this question type never sent. At least one: "
                     "the breaker checks before a batch is sent, so that batch is unsent.")
     failure_streak: dict[str, int] = Field(
