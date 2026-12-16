@@ -16,7 +16,7 @@ Replaces scratch_test_generation_branches.py (scenarios 1-9).
 """
 # pylint: disable=missing-function-docstring   # test names describe the check
 import argparse
-import json 
+import json
 import logging
 import re
 import time as _real_time
@@ -60,7 +60,7 @@ def test_get_chapters_reads_the_given_folder(tmp_path):
                                        "prisoner_of_azkaban_chapter_12.txt"]
 
 
-# =====================================================================================    
+# =====================================================================================
 # process_and_save_response: lineage stamping (ADR-P2-027).
 # =====================================================================================
 FILE = "book_chapter_01.txt"
@@ -117,7 +117,7 @@ def test_malformed_sha_quarantined(tmp_path):
     assert drafts == []
     assert len(quarantine) == 1
     assert not out.exists() or out.read_text(encoding="utf-8") == ""   # nothing written
-    
+
 
 # =====================================================================================
 # The flow, with the API faked
@@ -368,7 +368,7 @@ def test_flow_partial_when_one_type_stops_and_another_saves(gen_env, fake):
     assert stops["EX"]["chapters_not_attempted"] == ["prisoner_of_azkaban_chapter_06.txt"]
     assert stops["EX"]["failure_streak"] == {FailureMode.TRANSPORT.value: gen.MAX_FAILURES}
     assert result.actuals["records_written"] == 6      # FR: one question per chapter
-    
+
 
 def test_start_run_mints_id_and_attaches_file_logging(tmp_path):
     prefect_logger = logging.getLogger("prefect")
@@ -523,3 +523,96 @@ def test_run_cli_crash_exits_1_and_logs_the_traceback(prefect_records):
     assert record.levelno == logging.ERROR
     assert record.exc_info is not None                  # traceback attached (logger.exception)
     assert record.exc_info[0] is ValueError
+
+
+# --- curly quotes in transit: curl_double_quotes / straighten_* ---
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ('"Hello," she said.', '“Hello,” she said.'),
+        ('He said, "Wait."', 'He said, “Wait.”'),
+        ('"One paragraph.\n\n"Next paragraph."', '“One paragraph.\n\n“Next paragraph.”'),
+        ('"I was going to—"', '“I was going to—”'),
+        ('"Well..."', '“Well...”'),
+        ('("Aside")', '(“Aside”)'),
+        ("It's the cat's bowl.", "It's the cat's bowl."),
+        ("No speech here.", "No speech here."),
+    ],
+    ids=[
+        "opens_at_start",
+        "opens_after_space",
+        "speech_over_two_paragraphs",
+        "interrupted_speech_closes",
+        "trailing_off_closes",
+        "opens_after_bracket",
+        "apostrophes_unchanged",
+        "no_quotes_unchanged",
+    ],
+)
+def test_curl_double_quotes(raw, expected):
+    assert gen.curl_double_quotes(raw) == expected
+
+
+def test_curl_double_quotes_leaves_no_straight_double_quotes():
+    text = 'A "b" c.\n"d" e "f."\n"g'
+    assert '"' not in gen.curl_double_quotes(text)
+
+
+def test_prepare_prompt_sends_curled_text_and_leaves_file_unchanged(tmp_path):
+    original = '"Hello," she said.\n'
+    chapter = tmp_path / "BOOK_X_chapter_1.txt"
+    chapter.write_text(original, encoding="utf-8")
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("{valid_source_list}\n---\n{source_text}", encoding="utf-8")
+
+    result = gen.prepare_prompt.fn([chapter], prompt)
+
+    assert "“Hello,” she said." in result
+    assert chapter.read_text(encoding="utf-8") == original
+
+
+def test_straighten_double_quotes_reverses_both_directions():
+    assert gen.straighten_double_quotes("“Hi,” he said.”") == '"Hi," he said."'
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"Hello," she said. "Wait."',
+        'He left."Come back!"',
+        '"Speech over\n\n"two paragraphs."',
+        "No quotes, but it's got apostrophes.",
+    ],
+    ids=["dialogue", "glued_boundary", "multi_paragraph", "no_double_quotes"],
+)
+def test_curl_then_straighten_round_trips(text):
+    """The pair must cancel out: what the model sees is converted back at parsing.
+
+    Holds because the corpus has no curly quotes (checked on all 96 chapters).
+    """
+    assert gen.straighten_double_quotes(gen.curl_double_quotes(text)) == text
+
+
+def test_straighten_record_quotes_only_changes_quote_fields():
+    record = {
+        "source_quote": "“Wait,” she said.",
+        "question": "Who said “Wait”?",   # not a quote field: left as is
+        "mcq_options": ["“A”", "B"],
+        "count": 3,
+    }
+    assert gen.straighten_record_quotes(record) == {
+        "source_quote": '"Wait," she said.',
+        "question": "Who said “Wait”?",
+        "mcq_options": ["“A”", "B"],
+        "count": 3,
+    }
+
+
+@pytest.mark.parametrize(
+    "record",
+    [{"question": "Q"}, {"source_quote": None}, {"source_quote": 42}],
+    ids=["missing_field", "none_value", "non_string_value"],
+)
+def test_straighten_record_quotes_leaves_malformed_records_for_dto_check(record):
+    assert gen.straighten_record_quotes(record) == record

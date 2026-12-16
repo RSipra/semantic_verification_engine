@@ -152,6 +152,7 @@ import logging
 from pathlib import Path
 from typing import List, Optional, Dict, Any, Tuple, NoReturn
 import json
+import re
 import uuid
 from collections import Counter
 from collections.abc import Sequence, Callable
@@ -906,6 +907,105 @@ def chunk_list(chapter_list: list, batch_size: int):
     for i in range(0, len(chapter_list), batch_size):
         yield chapter_list[i:i + batch_size]
 
+
+# --- Curly quotes in transit (prompt copy → parse) ---
+
+# Curly quotes in transit: added to the prompt copy (curl_double_quotes) and
+# removed right after the generation parse (straighten_record_quotes). The pair
+# keeps straight " out of the model's JSON strings; nothing downstream sees curly quotes.
+CURLY_OPEN_QUOTE = "“"
+CURLY_CLOSE_QUOTE = "”"
+STRAIGHT_QUOTE = '"'
+# Fields the model copies from the chapter (measured on Book 3: only source_quote
+# carries double quotes). Add a field here if that changes.
+QUOTE_FIELDS = ("source_quote",)
+
+# A straight double quote that opens speech: at the start of the text, or after
+# whitespace / an opening bracket. Every other straight double quote closes speech.
+_OPENING_DOUBLE_QUOTE = re.compile(r'(?:^|(?<=[\s(\[]))"')
+
+# json parsing help for source quote in prompts
+def curl_double_quotes(text: str) -> str:
+    """
+    Convert straight double quotes to curly ones in a prompt copy of source text.
+
+    When parsing LLM responses unescaped characters can cause errors when converting
+    to JSON. For example, a straight " ends a JSON string. When the model copies dialogue
+    into source_quote, straight quotes break JSON mode or, with a response schema,
+    silently truncate the quote. Curly quotes are ordinary characters in JSON.
+
+    Paired with `straighten_record_quotes`, which undoes the conversion right
+    after the generation parse; a round-trip test keeps the two in step.
+
+    Rule (decided by the character before each quote):
+        - at the start of the text, or after whitespace or ( or [  → “
+        - anything else (after a letter, punctuation, a dash, ...)  → ”
+        Looking at one character, rather than alternating open/close, keeps
+        speech that runs over paragraphs (no closing mark at the paragraph end)
+        from putting the rest of the chapter out of step.
+
+    Known limitation (measured 16 Dec 2026, 96 chapters, 32,264 double quotes):
+        Chapter files are one line each, and some paragraph joins have no space
+        (e.g. a sentence ending in "." running straight into an opening quote).
+        At those joins the rule sees no whitespace and writes a closer where an
+        opener belongs: about 17% of quotes face the wrong way. Cosmetic only:
+        JSON safety doesn't depend on direction, and straighten_record_quotes
+        turns every curly quote back into " after parsing.
+        Alternating open/close per line was measured too and was worse (a
+        chapter is one line, and 40 of 96 have an odd quote count, so it goes
+        out of step for the rest of the chapter).
+
+    Scope:
+        Applied to the prompt copy only. The certified corpus on disk is never
+        changed, so its hashes stay valid. straighten_record_quotes turns curly
+        quotes back into straight ones right after parsing, so stored records
+        hold straight quotes, like the corpus.
+        Apostrophes (') are left unchanged: they don't break JSON.
+
+    Args:
+        text: chapter text as read from the corpus.
+
+    Returns:
+        The same text with no straight double quotes.
+    """
+    # 1. First pass: replace all opening straight quotations with curly openers
+    text = _OPENING_DOUBLE_QUOTE.sub(CURLY_OPEN_QUOTE, text)
+
+    # 2. second pass: all remaining straight quotations are replaced with curly closers
+    return text.replace(STRAIGHT_QUOTE, CURLY_CLOSE_QUOTE)
+
+
+# helper for straighten_record_quotes
+def straighten_double_quotes(text:str) -> str:
+    """
+    Turn curly double quotes back into straight ones.
+
+    Reverses curl_double_quotes for a single string. Safe to apply to every curly
+    quote: the corpus has none, so all of them came from the prompt-copy conversion.
+    Paired with curl_double_quotes; the round-trip test keeps the two in step.
+    """
+    text = text.replace(CURLY_OPEN_QUOTE, STRAIGHT_QUOTE)
+    text = text.replace(CURLY_CLOSE_QUOTE, STRAIGHT_QUOTE)
+
+    return text
+
+# straighten curly quotations in select record fields using helper
+def straighten_record_quotes(record:dict[str, Any]) -> dict[str, Any]:
+    """
+    Undo the prompt-copy quote conversion in a parsed generation record.
+
+    Returns a new dict; only fields in QUOTE_FIELDS that hold a str are
+    straightened (Book 3: only source_quote carries quotes). Missing or
+    non-str values pass through unchanged so DraftQuestion rejects them
+    (dto_construction) instead of this helper crashing.
+    """
+
+    return {
+        key: straighten_double_quotes(value)
+        if key in QUOTE_FIELDS and isinstance(value, str) else value
+        for key, value in record.items()
+        }
+
 @task  # prepare prompt template + text insersts (chapters for ground, chapter reference)
 def prepare_prompt(chapter_path: List[Path], prompt_path:Path) -> str:
     """
@@ -946,8 +1046,9 @@ def prepare_prompt(chapter_path: List[Path], prompt_path:Path) -> str:
         # Prevent silent failure (empty source files)
         if not text_content or text_content.isspace():
             raise ValueError(f"Source file is empty or contains only whitespace: {path}")
-        # add chapter to source_text list
-        source_texts.append(text_content)
+        # add chapter to source_text list (also convert straight quotes to curly ones to avoid
+        # errors in parsing llm response into json when writing to file later)
+        source_texts.append(curl_double_quotes(text_content))
         # extract the ref. from the chapter file name -> standardized as "Bookname_chapter_number"
         source_info.append(path.stem.replace("_", " ").title())
 
@@ -2359,6 +2460,10 @@ def generation_pass(run_id: str,
                 append_jsonl(call_entry, calls_file)
                 consecutive_failures += 1
                 continue
+
+            # Undo the prompt-copy quote conversion (see curl_double_quotes):
+            # past the parse, JSON no longer needs it and records should match the corpus
+            parsed_response = [straighten_record_quotes(r) for r in parsed_response]
 
             # Empty response failure branch: valid json but empty (no records)
             if len(parsed_response) == 0 :
