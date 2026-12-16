@@ -75,6 +75,7 @@ Changed files here are not reported as missing from the map.
 
 - `docs/`, `assets/`, `README.md`, `LICENSE-MIT`, `DATA_SOURCES.md`, `.gitignore`, `.github/`
 - `scripts/dev/adr_drift_scope.py`, `tests/unit/test_adr_drift_scope.py`
+- `scripts/dev/check_prompt_examples.py`, `tests/unit/test_check_prompt_examples.py`
 
 ---
 

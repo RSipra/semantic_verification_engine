@@ -56,8 +56,8 @@ GENERATION_STRATEGY =[
     {
         "task_name": "MCQ_Generation",
         "model_name": MODEL,
-        "prompt_id": "MCQ_v1.1",
-        "prompt_file": nb_cfg.PROMPTS_DIR / "mcq_master_prompt_v1.1.txt",
+        "prompt_id": "MCQ_v1.2",
+        "prompt_file": nb_cfg.PROMPTS_DIR / "mcq_master_prompt_v1.2.txt",
         "file_prefix": "MCQ",
         "json_response_schema": list[MCQuestion],  # standardized schema
         "rate_limit_delay": 10,  # conservative spacing for the model's free-tier RPM limit
@@ -68,8 +68,8 @@ GENERATION_STRATEGY =[
     {
         "task_name": "FR_Generation",
         "model_name": MODEL,
-        "prompt_id": "FR_v0.3",
-        "prompt_file": nb_cfg.PROMPTS_DIR / "fr_master_prompt_v0.3.txt",
+        "prompt_id": "FR_v0.4",
+        "prompt_file": nb_cfg.PROMPTS_DIR / "fr_master_prompt_v0.4.txt",
         "file_prefix": "FR",
         "json_response_schema": list[StandardQuestion],
         "rate_limit_delay":  10,  # conservative spacing for the model's free-tier RPM limit
@@ -91,16 +91,16 @@ ENRICHMENT_STRATEGY={
             QuestionType.EX: LexDraftQuestion,
             QuestionType.MCQ: LexDraftQuestion,
             QuestionType.FR: LexDraftQuestion},  # standardized schema for all question types
-        "enrichment_prompt_version_field_name": "lex_enrich_prompt_version", 
+        "enrichment_prompt_version_field_name": "lex_enrich_prompt_version",
         "enrichment_fields": {"hint_1", "hint_2", "hint_3", "explanation", "answer_variations"},
         "rate_limit_delay": 10,
         "temperature": 0.7,
         "max_output_tokens": 12000,
         "top_p": 0.95,
         # localized warning: ratio of quarantined records to records returned by the LLM for the batch.
-        "max_batch_failure_rate": 0.10, 
-        # full-run warning: same ratio as a batch accumulated across all batches 
-        "max_run_failure_rate": 0.05, 
+        "max_batch_failure_rate": 0.10,
+        # full-run warning: same ratio as a batch accumulated across all batches
+        "max_run_failure_rate": 0.05,
     },
     "semantic_enrichment":
     {
@@ -120,10 +120,10 @@ ENRICHMENT_STRATEGY={
         "temperature": 0.7,
         "max_output_tokens": 12000,
         "top_p": 0.95,
-        # localized warning: ratio of quarantined records to records returned by 
+        # localized warning: ratio of quarantined records to records returned by
         # the LLM for the batch.
-        "max_batch_failure_rate": 0.10, 
-        # full-run warning: same ratio as a batch accumulated across all batches 
-        "max_run_failure_rate": 0.05,   
+        "max_batch_failure_rate": 0.10,
+        # full-run warning: same ratio as a batch accumulated across all batches
+        "max_run_failure_rate": 0.05,
     }
 }

@@ -17,7 +17,7 @@ For each question, follow this process:
      - The question MUST be a Factual Recall question (e.g., "Who...", "What...", "Where...", "When...", "How many...").
      - Do NOT generate Explanatory (Why/How) or Multiple Choice questions.
      - **Do not** reveal the answer within the question.
-     - The "question" string MUST be 100% standalone and include all necessary context (e.g., "In the Shrieking Shack..."). 
+     - The "question" string MUST be 100% standalone and include all necessary context (e.g., "In the Shrieking Shack...").
 4.  Write a **succinct, factual answer** (typically 1-5 words).
 5. Assess and assign a difficulty from this list: ['Easy', 'Medium', 'Hard'].  Use this guide: Easy (central character/plot point), Medium (secondary detail), Hard (obscure or easily-missed fact).
 6. [VALID SOURCE OPTIONS] You MUST select the one correct source for your question from the following list: {valid_source_list}
@@ -40,8 +40,8 @@ Provide the output as a single, valid JSON array. Each object must contain:
     "question_type": "FR",
     "llm_predicted_category": "Spell/Effect",
     "llm_predicted_difficulty": "Medium",
-    "question": "In the Shrieking Shack, what incantation did Professor Lupin use to create bandages and a splint for Ron's broken leg?"
-    "answer": "Ferula"
+    "question": "In the Shrieking Shack, what incantation did Professor Lupin use to create bandages and a splint for Ron's broken leg?",
+    "answer": "Ferula",
     "source_reference": "Prisoner of Azkaban, Chapter 19",
     "source_quote": "He hurried over to Ron, bent down, tapped Ron's leg with his wand, and muttered, 'Ferula.' Bandages spun up Ron's leg, strapping it tightly to a splint."
   }},
