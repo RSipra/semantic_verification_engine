@@ -616,3 +616,48 @@ def test_straighten_record_quotes_only_changes_quote_fields():
 )
 def test_straighten_record_quotes_leaves_malformed_records_for_dto_check(record):
     assert gen.straighten_record_quotes(record) == record
+
+
+# --- schema truncation guard: quote_looks_truncated ---
+
+@pytest.mark.parametrize(
+    "quote, expected",
+    [
+        ("Invented line ends on a comma,", True),
+        ("Invented narration before speech:", True),
+        ("Invented line, comma then spaces,   ", True),
+        ("Invented sentence.", False),
+        ("Invented shout!", False),
+        ("Invented interruption-", False),
+        ('Invented quote with its mark."', False),
+        ("Invented partial quote stops mid word", False),
+        (None, False),
+        (42, False),
+    ],
+    ids=["comma", "colon", "comma_trailing_space", "full_stop", "exclamation",
+         "dash", "speech_mark", "letter", "none", "not_a_string"],
+)
+def test_quote_looks_truncated(quote, expected):
+    assert gen.quote_looks_truncated(quote) is expected
+
+
+def test_truncated_quote_quarantined_not_written(tmp_path):
+    question = make_question()
+    question["source_quote"] = "Invented speech cut short,"
+    out = tmp_path / "q.jsonl"
+
+    drafts, quarantine, generated = gen.process_and_save_response(
+        run_id="run", batch_id="batch", call_id="call", llm_pass="generation",
+        parsed_response=[question, make_question(2)],
+        output_file=out,
+        full_metadata=make_metadata({FILE: SHA}),
+        finish_reason="STOP",
+        logger=logging.getLogger("test"),
+    )
+
+    assert generated == 2
+    assert len(drafts) == 1                       # the good record still goes through
+    assert len(quarantine) == 1
+    assert quarantine[0].failure_mode == FailureMode.TRUNCATED_QUOTE
+    assert quarantine[0].record_ids == ["run_batch_call_0"]
+    assert len(out.read_text(encoding="utf-8").splitlines()) == 1   # only the good one written

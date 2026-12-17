@@ -144,9 +144,10 @@
   - [ ] Per-chapter coverage by question type (Observability item, "Per-chapter coverage"), in the review notebook
   - [ ] Quick quality read of hints and explanations (spoilers, false claims) before generating more books
 - [X] **Quarantine stores the full raw response** (run review finding 3): drop the first/last 1,000-character truncation; `max_output_tokens` already caps the size. `raw_record_truncated` defaults to `False`, with a note that `True` appears only in older entries; a test that a long response is stored in full
-- [ ] **Fix the prompts' JSON examples** (finding 4): new prompt versions per type (FR, MCQ; check EX). Decide whether examples keep book quotes or switch to invented ones
-- [ ] **Structured output** (findings 1, 2, 5; E3): lean output models (only the fields the LLM writes: `question_type`, `llm_predicted_category`, `llm_predicted_difficulty`, `question`, `answer`, `source_reference`, `source_quote`, plus `mcq_options`), sent as `response_schema` when a strategy sets `json_response_schema`; drift-guard test that every output field exists on `DraftQuestion`; reject empty strings in `DraftQuestion` (a schema guarantees presence, not content). Replaces the tracer-era schemas in `pipeline_config.py`
-- [ ] **Trial: fixed prompts + schema** on the chapters that failed (17–18, 21–22, 1–2; all types). Adopt if 0 unparseable, no more rejections than Book 3, quality unchanged on a quick read; else fall back to fixed prompts plus a quoting instruction. Book 3 is the baseline (2/33 calls unparseable, 1/148 records rejected)
+- [X] **Fix the prompts' JSON examples** (finding 4): new prompt versions per type (FR, MCQ; check EX). Decide whether examples keep book quotes or switch to invented ones
+- [X] **Structured output** (findings 1, 2, 5; E3): lean output models (only the fields the LLM writes: `question_type`, `llm_predicted_category`, `llm_predicted_difficulty`, `question`, `answer`, `source_reference`, `source_quote`, plus `mcq_options`), sent as `response_schema` when a strategy sets `json_response_schema`; drift-guard test that every output field exists on `DraftQuestion`; reject empty strings in `DraftQuestion` (a schema guarantees presence, not content). Replaces the tracer-era schemas in `pipeline_config.py`
+- [X] **Trial: fixed prompts + schema** on the chapters that failed (17–18, 21–22, 1–2; all types). Adopt if 0 unparseable, no more rejections than Book 3, quality unchanged on a quick read; else fall back to fixed prompts plus a quoting instruction. Book 3 is the baseline (2/33 calls unparseable, 1/148 records rejected)
+- [X] **Curly quotes in transit + truncation guard** (trial finding: with the schema, a straight `"` in dialogue silently truncated `source_quote`): `curl_double_quotes` on the prompt copy in `prepare_prompt` (corpus on disk unchanged); `straighten_record_quotes` right after the generation parse; a round-trip test links the pair. A `source_quote` ending in `,` or `:` is quarantined as `truncated_quote`. Trial: 0/18 calls unparseable, 0/91 records lost (run review, Follow-up)
 - [ ] **Re-run Book 3's two gaps**, as separate runs (one run with both would duplicate questions): `--books BOOK_3 --tasks EX_Generation --chapters 21 22` and `--books BOOK_3 --tasks MCQ_Generation --chapters 17 18`. Run them after the output and staging change, so they use the new layout; promotion records the dataset's composition in `bronze/promotions.jsonl`. Then `dvc add data/08_generated` and `dvc push`
 - [ ] **Drift check** — milestone trigger (`docs/README.md`, Drift check), run after the book run to use a quiet API window: `python scripts/dev/adr_drift_scope.py f69c64a` for the scope, compare, fix or schedule, add a row to the drift-check log. Include:
   - **Pending design change #2 (structural gate at the producer):** implemented in code. The semantic pass builds `SyntheticStandard` / `SyntheticMCQ` (the classes `core/models.py` labels the Bronze gate) through `output_dto`, with failures quarantined; the book run passed 147/147. Mark it implemented in `04_pending_design_changes.md` with the date and evidence
@@ -164,6 +165,8 @@
 - [X] **Ctrl+C → exit 130 under the dedicated server** — recheck on a trial run (under the temporary server it exits 1, see the server item)
 
 ### Open decisions
+- [ ] **Quote by reference (sentence ids)**: trigger: quote parse failures or truncated quotes continue after the curly-quote change. The model cites numbered chapter sentences; code fills `source_quote` from the chapter, so quotes are verbatim by construction (no escaping, no splicing). Large change: prompts, sentence splitter, schema, tests
+
 - [ ] **Handoff between passes in the orchestrator: in memory or file-first?** Pending design change #1 makes files the default handoff. Passing DTOs in memory is what exists today and is less work, but it would give two handoff paths, and a mismatch between what a pass read and what is on disk would be hard to trace. Reading a lex checkpoint back also needs `retrive_dto_from_jsonl_file` to build more than `DraftQuestion`. Decide when building the orchestrator.
 
 - [ ] **Prompt + strategy versioning — which marker is authoritative.** `prompt_id` is now the version recorded in receipts and stamped on every record (commit c92b617), replacing the prompt filename.
@@ -249,6 +252,7 @@
 - [ ] Orphans in `requirements-dev.txt`: h2, aiohttp-retry, nltk, hf_transfer
 - [ ] Dockerfile: drop obsolete `HF_HUB_ENABLE_HF_TRANSFER=1` from the model-download step; simplify `pip install torch torch==X` to `torch==X`
 - [ ] Legacy headers on `docs/archive/` and `scripts/research/` files still importing the old SDK
+- [ ] **Code style: Ruff format** in `pyproject.toml` (double quotes by default, single quotes when the string contains `"`). One-off reformat in its own commit; add that commit to `.git-blame-ignore-revs` so `git blame` skips it
 ---
 
 
@@ -291,6 +295,7 @@
 - [ ] Decide whether the `superseded` status stays
 - [ ] Generation strategy takes paths from the corpus record rather than a separate config
 - [ ] Corpus onboarding checks (later): garbled-text heuristic (e.g. book 7's mis-encoded dashes), chapter heading vs filename cross-check, per-chapter length bounds
+- [ ] **Paragraph structure is inconsistent**: each chapter file is one line. 59 of 96 chapters separate paragraphs with U+3000 (ideographic space); in the rest, some paragraphs are joined with no separator. Affects sentence splitting, quote grounding and quote-direction detection. Restoring line breaks: mechanical where U+3000 marks them, not elsewhere; either way the corpus is re-certified. A separate piece of work
 
 ---
 

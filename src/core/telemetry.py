@@ -29,6 +29,7 @@ class FailureMode(str, Enum):
     DTO_CONSTRUCTION = "dto_construction"  # api response couldn't be converted to LLM Pass DTO
     ID_MISMATCH = "id_mismatch" # response did not match existing id of question
     EMPTY_RESULT = "empty_result" # valid jsonl (passes parsable check) but empty list / zero records returned
+    TRUNCATED_QUOTE = "truncated_quote"  # source_quote ends mid-clause (, or :): schema truncation signature
 
 # Enum for pipeline payload LLM PassResult status
 class PassStatus(str, Enum):

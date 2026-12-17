@@ -96,10 +96,10 @@ Three levels, from "stop everything" to "keep going and record it":
        no_candidates (blocked or empty), unparseable (invalid JSON or wrong shape),
        empty_result. Each writes one quarantine entry, one call entry and one log line,
        then the loop moves to the next call.
-    3. **Record-level failures** (records came back, some failed DTO validation):
-       dto_construction. Each rejected record is quarantined; the call still succeeds
-       and its valid records are written. A rejection rate at or above
-       REJECTION_RATE_THRESHOLD logs a warning.
+    3. **Record-level failures** (records came back, some failed a record check):
+       truncated_quote (see SOURCE QUOTES) and dto_construction. Each rejected record
+       is quarantined; the call still succeeds and its valid records are written.
+       A rejection rate at or above REJECTION_RATE_THRESHOLD logs a warning.
 
     Circuit breaker: MAX_FAILURES consecutive failed calls (level 2, or a call where
     every record was rejected) stop the current strategy; other strategies still run.
@@ -107,6 +107,39 @@ Three levels, from "stop everything" to "keep going and record it":
     and the pass status becomes PARTIAL.
     Accounting: per call, generated = written + rejected is checked; the receipt's saved
     totals are cross-checked against the flow's runtime totals at closeout.
+
+SOURCE QUOTES: GETTING DIALOGUE THROUGH JSON:
+
+Why: source_quote is copied from the chapter, and dialogue carries straight double
+quotes. Inside a JSON string, a straight " ends the string. In the first book run
+(Book 3) this made 2 of 33 generation calls unparseable; with a response schema it
+cut quotes short instead, with no error. Evidence and trial results:
+docs/run_reviews/2026-12-11_book3.md.
+
+Layers, in the order a response meets them:
+    1. Valid prompt examples (scripts/dev/check_prompt_examples.py): models copy
+       their examples; invalid ones taught invalid JSON.
+    2. Curly quotes in the prompt copy (curl_double_quotes, in prepare_prompt): the
+       model reads “ ” instead of ", so copied dialogue has nothing that ends a
+       JSON string. The corpus on disk is unchanged.
+    3. Response schema (json_response_schema, sent by make_api_call): field names
+       and required fields. It keeps the output valid JSON but can't tell a quote
+       mark meant as text from the end of the string, which is why layers 2 and 6 exist.
+    4. Parsing (extract_json_from_response): a direct parse, then a rescue of the
+       outermost [...] (JSON wrapped in markdown or stray text). Anything still
+       invalid, or not a list of objects, is quarantined as response_unparseable
+       (call level).
+    5. Straight quotes restored (straighten_record_quotes, right after the parse):
+       stored records match the corpus. Layers 2 and 5 are a pair; a round-trip
+       test keeps them in step.
+    6. Truncation guard (quote_looks_truncated, per record): if the model still
+       writes a straight ", the schema ends the quote there, just after a comma or
+       colon. Quarantined as truncated_quote (record level).
+    7. DraftQuestion: required fields and types; failures quarantined as
+       dto_construction.
+
+Layers 1–2 make failures rarer; layers 4, 6 and 7 make sure any that still happen
+are counted in the receipt, never stored silently.
 
 -----------------------------------------------------------------------------------
 BEST PRACTICES & CONSTRAINTS:
@@ -908,7 +941,8 @@ def chunk_list(chapter_list: list, batch_size: int):
         yield chapter_list[i:i + batch_size]
 
 
-# --- Curly quotes in transit (prompt copy → parse) ---
+# --- source_quote: curly quotes in transit + truncation guard ---
+# Layers 2, 5 and 6 of SOURCE QUOTES in the module docstring.
 
 # Curly quotes in transit: added to the prompt copy (curl_double_quotes) and
 # removed right after the generation parse (straighten_record_quotes). The pair
@@ -1006,6 +1040,35 @@ def straighten_record_quotes(record:dict[str, Any]) -> dict[str, Any]:
         for key, value in record.items()
         }
 
+
+# Schema truncation: the decoder ends source_quote at the first unescaped speech mark,
+# which in prose follows a comma or colon (`," she said`, `he said, "`).
+# Book 3 run (JSON mode, can't truncate): 0 of 137 quotes end in , or :.
+TRUNCATION_ENDINGS = (",", ":")
+
+def quote_looks_truncated(quote: Any) -> bool:
+    """
+    Return True if source_quote ends mid-clause: the schema truncation signature.
+
+    With a response schema, a straight " the model writes inside source_quote ends
+    the string there; in prose that mark follows a comma or colon. Non-str values
+    return False, so DraftQuestion rejects them (dto_construction).
+    Misses a truncation after . or ! (the quote is then still a whole sentence).
+    See SOURCE QUOTES in the module docstring.
+
+    Args:
+        quote: the record's source_quote as parsed from the response, before any
+            validation. Usually a str, but the model can omit it or send another
+            type (None, a number), hence Any. Only a str is checked; anything else
+            returns False so DraftQuestion rejects it (dto_construction) instead of
+            this check crashing.
+
+    Returns:
+        True if the quote ends in , or : (ignoring trailing whitespace), else False.
+    """
+    return isinstance(quote, str) and quote.rstrip().endswith(TRUNCATION_ENDINGS)
+
+# -- Prompt prep
 @task  # prepare prompt template + text insersts (chapters for ground, chapter reference)
 def prepare_prompt(chapter_path: List[Path], prompt_path:Path) -> str:
     """
@@ -1472,6 +1535,24 @@ def process_and_save_response(run_id: str, batch_id: str, call_id: str, llm_pass
                 # Lineage (ADR-P2-027): certified corpus + sha256 of each chapter in this call
                 question_data['corpus_id'] = full_metadata.get('corpus_id')
                 question_data['source_chapter_sha256'] = full_metadata.get('source_chapter_sha256')
+
+                # Schema truncation guard (see quote_looks_truncated)
+                if quote_looks_truncated(question_data.get("source_quote")):
+                    entry = build_quarantine_entry(
+                        run_id=run_id,
+                        call_id=call_id,
+                        question_type=full_metadata['question_type'],
+                        llm_pass=llm_pass,
+                        error="source_quote ends mid-clause (looks truncated)",
+                        failure_mode=FailureMode.TRUNCATED_QUOTE,
+                        raw_record=question_data,
+                        record_ids=[unique_id],
+                        finish_reason=finish_reason,
+                        )
+                    quarantine.append(entry)
+                    logger.warning("[call id: %s] %s: source_quote looks truncated, quarantined",
+                                   call_id, unique_id)
+                    continue
 
                 try:
                     # 3. Create DTO
