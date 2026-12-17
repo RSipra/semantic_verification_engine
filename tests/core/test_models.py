@@ -100,15 +100,14 @@ def legacy(**override) -> dict:
 # ---------------------------------------------------------------------------------------
 def bronze_class(question_type: QuestionType, source: QuestionSource) -> type:
     """The Bronze-gate class for a format (and, before the refactor, a source)."""
-    return VALIDATION_REGISTRY[source][DataTier.BRONZE][question_type]
+    return VALIDATION_REGISTRY[DataTier.BRONZE][question_type]
 
 
 def registry_entries() -> list[tuple[str, QuestionType, type]]:
     """(label, question type, class) for every validation-registry entry."""
     return [
-        (f"{source.value}/{tier.value}", qtype, cls)
-        for source, tiers in VALIDATION_REGISTRY.items()
-        for tier, scheme in tiers.items()
+        (tier.value, qtype, cls)
+        for tier, scheme in VALIDATION_REGISTRY.items()
         for qtype, cls in scheme.items()
     ]
 
@@ -284,6 +283,5 @@ def test_registry_mcq_entries_carry_the_mcq_mixin(label, qtype, cls):
 
 @pytest.mark.parametrize("tier", [DataTier.BRONZE, DataTier.SILVER, DataTier.GOLD])
 def test_registry_covers_every_generated_type_per_tier(tier):
-    for source in VALIDATION_REGISTRY:
-        assert set(VALIDATION_REGISTRY[source][tier]) == {
+        assert set(VALIDATION_REGISTRY[tier]) == {
             QuestionType.EX, QuestionType.FR, QuestionType.MCQ}

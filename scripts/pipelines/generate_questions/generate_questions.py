@@ -252,7 +252,7 @@ class PassResult:
     """
     llm_pass: str
     status: PassStatus
-    # Sequence (read-only) of DraftQuestion, LexDraftQuestion, or SyntheticStandard
+    # Sequence (read-only) of DraftQuestion, LexDraftQuestion, or BronzeStandard
     questions: Sequence[DraftQuestion]
     receipt_path: Path  # Path to the receipt file (json) for this pass
 

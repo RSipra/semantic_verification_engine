@@ -3,14 +3,15 @@ Project: SVE (ref implementation: Harry Potter Trivia)
 Enrichment passes (Prefect flow): lexical and semantic fields for generated questions
 =====================================================================================
 
-Two LLM enrichment passes (downstream of generation pass to produce core fields): 
+Two LLM enrichment passes (downstream of generation pass to produce core fields):
    (1) lexical enrichment, (2) semantic enrichment.
-These are the second and third steps of the question pipeline.   
+These are the second and third steps of the question pipeline.
 
-Model chain (nothing mutates; each pass constructs the next class):
-  DraftQuestion -> LexDraftQuestion.from_draft() -> SyntheticStandard.from_lex()
+Model chain (nothing mutates; each pass constructs the next class from its
+strategy's output_dto):
+  DraftQuestion -> LexDraftQuestion -> BronzeStandard / BronzeMCQ
   Successful construction IS the validation gate.
-  SyntheticStandard is SOT; mcq_options is Optional + type-conditional validator.
+  BronzeStandard is SOT; mcq_options is Optional + type-conditional validator.
 
 Prompt/model sync:
 - Each prompt module declares one dict: {field: description + format hint}.
@@ -38,10 +39,10 @@ and emits one log line.
 - No candidates: a blocked or empty response
 - Unparseable record: quarantine (raw + reason).
 - DTO Construction failure (critical null): quarantine.
-- Warn thresholds: if >10% of a batch, >5% of run quarantined (monitored, 
+- Warn thresholds: if >10% of a batch, >5% of run quarantined (monitored,
   not enforced, see Structural failure thresholds below).
 
-Exit: SyntheticStandard set -> staging pool (GCS) or direct handoff to
+Exit: BronzeStandard / BronzeMCQ set -> staging pool (GCS) or direct handoff to
 validation pipeline. Semantic checks (grounding, dedup, RAG-triad) stay in
 the validation pipeline; this module owns structural contract only.
 
@@ -131,7 +132,7 @@ semantic_config = ENRICHMENT_STRATEGY["semantic_enrichment"]
 test_path =  nb_cfg.TRIAL_GENERATED_QUESTIONS_DIR / "test20261004_2bddaad2_FR_prisoner_of_azkaban_chapter_01.jsonl"
 RUNS_DIR = nb_cfg.RUNS_DIR
 # standardized unique identifier for this question_generation script with version
-PIPELINE_ID = "pipe_q_enrich_v00" 
+PIPELINE_ID = "pipe_q_enrich_v00"
 
 ## 2. TASKS & HELPERS
 
@@ -144,11 +145,11 @@ def retrive_dto_from_jsonl_file(file_path: Path):
 def write_jsonl_checkpoint(draft_questions: list[DraftQuestion], output_file: Path):
     """
     Write a list of DTOs to a jsonl file for checkpointing.
-    
+
     Writes a whole batch of DTOs, replacing the file. Uses model_dump_json
     so Pydantic types serialise correctly. For accumulating plain dicts,
     see `append_jsonl()`.
-    
+
     Args:
         dtos: List of DTO objects to write to the file.
         output_file: Path to the output jsonl file.
@@ -168,10 +169,10 @@ def serialize_dtos_to_json(dto_list: list[DraftQuestion], prompt_fields: set[str
         question_json: A structured json array of questions from the DTOs
     """
     questions_payload = [dto.model_dump(mode='json', include=prompt_fields) for dto in dto_list]
-    # rename id key to generic 'question_id' for prompt injection from the DTOs 
+    # rename id key to generic 'question_id' for prompt injection from the DTOs
     # (syn_id or original_question_id)
     for question in questions_payload:
-        question['question_id'] = (question.pop('syn_id', None) or 
+        question['question_id'] = (question.pop('syn_id', None) or
                                    question.pop('original_question_id', None))
 
     questions_json = json.dumps(questions_payload, indent=2)
@@ -179,7 +180,7 @@ def serialize_dtos_to_json(dto_list: list[DraftQuestion], prompt_fields: set[str
 
 # chunk questions by type and count
 def chunk_by_type(dto_list: Sequence[DraftQuestion], chunk_size) -> list:
-    """ 
+    """
     Group DTOs by question type and split each group into chunks.
 
     Args:
@@ -192,7 +193,7 @@ def chunk_by_type(dto_list: Sequence[DraftQuestion], chunk_size) -> list:
         List of (question_type, chunk_index, batch) tuples, where batch is a list of
         DraftQuestion DTOs.
     """
-    # create a dict of each question type that defaults to empty list for each key  
+    # create a dict of each question type that defaults to empty list for each key
     by_types= defaultdict(list)
     # populate the dict with question type as key, if q type not present = empty list
     for dto in dto_list:
@@ -203,17 +204,17 @@ def chunk_by_type(dto_list: Sequence[DraftQuestion], chunk_size) -> list:
         for i in range(0,len(dto_grouping),chunk_size):
             batches.append((question_type, i//chunk_size, dto_grouping[i:i+chunk_size]))
     # flat list of tuples: (question_type, batch_index, list[DraftQuestion]) for each batch
-    return batches       
+    return batches
 
 def prepare_enrichment_prompt(questions_json: str, prompt_path:Path) -> str:
-    """ 
+    """
     Build the final enrichment prompt by injecting a question batch into the
     pass's prompt template.
 
     The template is read fresh on each call and checked before formatting, so a
     misconfigured prompt fails here with a clear message rather than producing a
     malformed prompt that the LLM silently answers anyway.
-    
+
     Note:
         Literal braces in the template (e.g. JSON examples) must be doubled
         (`{{` / `}}`) — str.format() treats single braces as placeholders and
@@ -239,18 +240,18 @@ def prepare_enrichment_prompt(questions_json: str, prompt_path:Path) -> str:
     #1. incase the prompt template is empty
     if not prompt_template or prompt_template.isspace():
         raise ValueError(f"Prompt template file is empty: {prompt_path.name}")
-    #2. if the prompt template doesn't have a placeholder for the question batch    
+    #2. if the prompt template doesn't have a placeholder for the question batch
     if "{question_batch}" not in prompt_template:
         raise ValueError("Prompt template is missing the required '{question_batch}' placeholder.")
 
-    # Prepare prompt: inject question batch 
+    # Prepare prompt: inject question batch
     final_prompt = prompt_template.format(question_batch= questions_json)
 
     return final_prompt
 
 # recover response
-def convert_to_dto(parsed_responses: list[dict], 
-                   draft_dtos_list: Sequence[DraftQuestion], 
+def convert_to_dto(parsed_responses: list[dict],
+                   draft_dtos_list: Sequence[DraftQuestion],
                    specs: dict,
                    run_id: str,
                    llm_pass: str,
@@ -261,9 +262,9 @@ def convert_to_dto(parsed_responses: list[dict],
 
     Pairs each LLM response record with its source DTO by question id, then constructs
     the complete output class from three sources: the response provides the new
-    enrichment fields, the source DTO provides the core fields, and the specs dict 
+    enrichment fields, the source DTO provides the core fields, and the specs dict
     provides the pass configuration and metadata.
-    
+
     Construction is the validation gate. A record that fails validation is set aside
     in the quarantine list with its error and the loop continues, so one bad record
     doesn't cost the rest of the batch. Other exceptions are left to propagate; they
@@ -286,7 +287,7 @@ def convert_to_dto(parsed_responses: list[dict],
         run_id, llm_pass, call_id: context recorded on each quarantine entry, so a
             failed record can be traced to its run, pass and API call.
         finish_reason: the call's finish reason, recorded on quarantine entries —
-            MAX_TOKENS here means a record likely failed because output was cut off.      
+            MAX_TOKENS here means a record likely failed because output was cut off.
 
     Returns:
         (results, quarantine) — validated DTOs for this pass, and the records that failed
@@ -296,7 +297,7 @@ def convert_to_dto(parsed_responses: list[dict],
     # TODO add conditionals for legacy handling here after happy path cleaered
     drafts_by_qid =  {d.syn_id: d for d in draft_dtos_list}
 
-    # 2.  Build enrichment DTO with loop, for record in the returned responses,  
+    # 2.  Build enrichment DTO with loop, for record in the returned responses,
     results = []
     quarantine = []  # list of QuarantineEntry DTOs
 
@@ -310,7 +311,7 @@ def convert_to_dto(parsed_responses: list[dict],
         draft = drafts_by_qid[record['question_id']]
         # 2.2. take the new llm lex fields (dropping question id) as dict
         llm_fields = {k:v for k,v in record.items() if k in specs["enrichment_fields"]}
-        # 2.3. compile into DTO model(by unpacking 2.1, 2.2) 
+        # 2.3. compile into DTO model(by unpacking 2.1, 2.2)
         #    - model will ensure all fields are present and right type.
         # find question type
         q_type = draft.question_type
@@ -318,11 +319,11 @@ def convert_to_dto(parsed_responses: list[dict],
         try:
             updated_record = dto_class(
                 **{specs["enrichment_prompt_version_field_name"]: specs["prompt_id"]},
-                **draft.model_dump(), 
+                **draft.model_dump(),
                 **llm_fields)
             # 2.4. append dto to list.
             results.append(updated_record)
-        # if the construction fails, quarantine record and log error, continue to next record    
+        # if the construction fails, quarantine record and log error, continue to next record
         except ValidationError as e:
             entry = build_quarantine_entry(run_id = run_id,
                                            call_id = call_id,
@@ -337,7 +338,7 @@ def convert_to_dto(parsed_responses: list[dict],
             quarantine.append(entry)
             continue
 
-    # 3. return tuple of (results dto list, quarantined llm response) 
+    # 3. return tuple of (results dto list, quarantined llm response)
     #    to the flow for further processing
     return results, quarantine
 
@@ -353,7 +354,7 @@ def write_as_parquet():
 
 @flow(name="Enrichment Pass")
 # for both enrichment passes (lexical and semantic), the flow is the same, only the config changes.
-def enrichment_pass(run_id: str, 
+def enrichment_pass(run_id: str,
                     dto_list: Sequence[DraftQuestion],
                     configuration:dict,
                     runs_dir: Path = RUNS_DIR,
@@ -365,24 +366,24 @@ def enrichment_pass(run_id: str,
     next-tier DTOs from the responses. Each batch is checkpointed to jsonl as it
     completes. Everything pass-specific comes from `configuration`, so the same flow
     runs both the lexical and semantic passes.
-    
+
     Trial vs Default Main pipeline run:
     -----------------------------------
     Output locations are parameters (not module constants), so a trial
     run can redirect every artifact to a separate tree without touching the
     real run history. Inputs (prompts, DTO list) are not affected.
-    
+
     Failure handling:
     ----------------
     Records that fail processing are quarantined instead of failing the batch.
     Quarantine rates are logged per batch and at run closeout, and warn when they exceed
     the configured thresholds — monitored only, not enforced (see module docstring,
     Structural failure thresholds).
-    
-    A failed batch produces three records: a quarantine entry (what failed and why), 
+
+    A failed batch produces three records: a quarantine entry (what failed and why),
     a call entry (accounting for the API call), and a log line (narration). Only the
     first two are read back by code.
-    
+
     Four failure modes, ordered so each branch narrows what the next has to handle:
 
     - transport_failure    — the call never completed. No response exists, so tokens
@@ -396,12 +397,12 @@ def enrichment_pass(run_id: str,
                             from genuinely malformed output.
     - id mismatch           - the response's question_ids don't match the ids sent
                             (missing or unexpected). The whole batch is quarantined
-                            (coarse handling); tokens are real                        
-    
+                            (coarse handling); tokens are real
+
     The order is load-bearing and reordering risks a silent error. The `response_unparseable`
-    branch assumes a candidate with content exists, which `no_candidates` guarantees. 
-    
-    Two ways records are lost, counted separately. They are kept separate because the 
+    branch assumes a candidate with content exists, which `no_candidates` guarantees.
+
+    Two ways records are lost, counted separately. They are kept separate because the
     fix differs (rejections point at the prompt, batch loss points at the API or the quota).
 
     - batch loss  — the call failed, so nothing came back for any record in the
@@ -423,7 +424,7 @@ def enrichment_pass(run_id: str,
     No loss threshold yet: an acceptable-loss rate could relax PARTIAL later, once
     runs show what normal loss looks like. Definitions for both passes:
     save_run_completion (status).
-   
+
     Args:
         run_id: Identifier for this pipeline run, used in checkpoint filenames.
         dto_list: Questions to enrich. Must all be instances of the pass's input DTO.
@@ -450,12 +451,12 @@ def enrichment_pass(run_id: str,
     Raises:
         ValueError: empty input, or a question type with no output DTO configured.
         TypeError: input DTOs don't match the pass's expected input class.
-        
+
     ----
     TODO: consider frozen=True on DTO models to avoid mutation during enrichment passes.
           (each pass should build a new object, not edit the old one) - not needed right now.
            Not doing it now: some 'after' validators may assign to self, which frozen blocks.
-           Would need to check those and re-run generation to confirm nothing breaks.    
+           Would need to check those and re-run generation to confirm nothing breaks.
     """
     # --- 0. SETUP ---
     # API and run config, call files (to save run reciept for LLM pass)
@@ -498,7 +499,7 @@ def enrichment_pass(run_id: str,
     batches = chunk_by_type(dto_list, CHUNK_SIZE)
 
     # --- 2. Loop: for each batch ---
-    for batch_index, (question_type, chunk_index, batch) in enumerate(batches): 
+    for batch_index, (question_type, chunk_index, batch) in enumerate(batches):
         call_id = f"{question_type}_batch{batch_index}"
         # Call entry = record of one API call; fields common to happy + failure branches
         call_entry_ctx = {
@@ -595,7 +596,7 @@ def enrichment_pass(run_id: str,
                                            failure_mode = failure_mode,
                                            raw_record = response_text,
                                            record_ids = record_ids,
-                                           # no guard needed: check_response_usable above returns 
+                                           # no guard needed: check_response_usable above returns
                                            # False unless a candidate with parts exists
                                            finish_reason = finish_reason)
             all_quarantined.append(entry)
@@ -635,7 +636,7 @@ def enrichment_pass(run_id: str,
             append_jsonl(call_entry, calls_file)
             logger.warning("[call id: %s] response was a valid JSON with zero records",
                            call_id,)
-            continue      
+            continue
 
         # 2.5.reconcile: all sent qids returned? no unexpected qids?
         sent = {d.syn_id for d in batch}
@@ -649,9 +650,9 @@ def enrichment_pass(run_id: str,
             missing = sent - returned
             unexpected = returned - sent
             error_message = f"missing: {sorted(missing,key=str)}; unexpected: {sorted(unexpected, key=str)}"
-            entry = build_quarantine_entry(run_id=run_id, 
+            entry = build_quarantine_entry(run_id=run_id,
                                            question_type=question_type,
-                                           call_id=call_id, 
+                                           call_id=call_id,
                                            llm_pass=llm_pass,
                                            error=error_message,
                                            failure_mode=FailureMode.ID_MISMATCH,
@@ -683,7 +684,7 @@ def enrichment_pass(run_id: str,
         total_quarantined += len(batch_quarantined)
         #   write quarantined records to jsonl for later inspection
         write_quarantine(batch_quarantined, run_id, llm_pass, runs_dir)
-        
+
         #   quarantine threshold checks: (num quarantined / num returned) for batch
         batch_failure_rate = len(batch_quarantined)/len(parsed_responses) if parsed_responses else 0
         if batch_failure_rate > configuration["max_batch_failure_rate"]:
@@ -706,7 +707,7 @@ def enrichment_pass(run_id: str,
         token_breakdown = calculate_token_metrics(response, template_token_count)
         mode_counts = dict(Counter(q.failure_mode.value for q in batch_quarantined))
 
-        #   build call_entry dict for run reciept 
+        #   build call_entry dict for run reciept
         # (TODO refactor as helper later w. generation)
         call_entry= EnrichmentCallEntry(
             **call_entry_ctx,
@@ -816,5 +817,5 @@ if __name__ == "__main__":
     except Exception as e:  # pylint: disable=broad-exception-caught
         logger = logging.getLogger("prefect")
         logger.error("\n💥 Pipeline crashed with critical error: %s", e)
-        sys.exit(1)    
-    # pass  # for testing / debugging in notebook or script context    
+        sys.exit(1)
+    # pass  # for testing / debugging in notebook or script context

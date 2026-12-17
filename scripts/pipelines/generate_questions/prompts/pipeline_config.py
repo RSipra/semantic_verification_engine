@@ -26,7 +26,7 @@ GenerateContentConfig(thinking_config=...); thinking experiment pending.
 '''
 
 from core.constants import QuestionType
-from core.models import LexDraftQuestion, SyntheticStandard, SyntheticMCQ, DraftQuestion
+from core.models import LexDraftQuestion, BronzeStandard, BronzeMCQ, DraftQuestion
 import notebook_support.notebook_config as nb_cfg
 from scripts.pipelines.generate_questions.prompts.response_schemas import GenStdResponse, GenMcqResponse
 
@@ -110,9 +110,9 @@ ENRICHMENT_STRATEGY={
         "llm_pass": "semantic_enrichment",
         "input_dto": LexDraftQuestion,
         "output_dto": {
-            QuestionType.EX: SyntheticStandard,
-            QuestionType.MCQ: SyntheticMCQ,
-            QuestionType.FR: SyntheticStandard
+            QuestionType.EX: BronzeStandard,
+            QuestionType.MCQ: BronzeMCQ,
+            QuestionType.FR: BronzeStandard
         },
         "enrichment_prompt_version_field_name": "semantic_enrich_prompt_version",
         "enrichment_fields": {"semantic_entity_refs","semantic_lore_concepts"},

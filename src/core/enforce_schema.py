@@ -22,7 +22,7 @@ Core responsibilities:
 
 Pipeline usage:
 --------------
-Offline (generation / validation pipeline): enforce_schema before data-tier 
+Offline (generation / validation pipeline): enforce_schema before data-tier
      DataFrame
         → enforce_schema (structural validation gate)
         → validated DataFrame
@@ -58,9 +58,9 @@ logger = logging.getLogger(__name__)
 
 ## Router helpers
 
-def get_validation_scheme(question_source: QuestionSource, data_tier: DataTier) -> dict:
+def get_validation_scheme(data_tier: DataTier) -> dict:
     """Routes to the correct schema map from VALIDATION_REGISTRY."""
-    return VALIDATION_REGISTRY.get(question_source, {}).get(data_tier, {})
+    return VALIDATION_REGISTRY.get(data_tier, {})
 
 def get_runtime_scheme(mode: str) -> dict:
     """Routes to the correct schema map from RUNTIME_REGISTRY."""
@@ -73,15 +73,15 @@ def get_scheme(mode: Optional[str] = None,
                source: Optional[QuestionSource] = None,
                tier: Optional[DataTier] = None) -> dict:
     """
-    Return mappings of QuestionType → Pydantic model classes 
+    Return mappings of QuestionType → Pydantic model classes
     from either runtimve or validation registry
     """
     if mode is not None:
         return get_runtime_scheme(mode)
 
-    if source is not None and tier is not None:
-        return get_validation_scheme(source, tier)
-        
+    if tier is not None:
+        return get_validation_scheme(tier)
+
     raise ValueError("Invalid scheme request")
 
 ## Pydantic validators
@@ -158,14 +158,14 @@ def enforce_schema(scheme: Dict[QuestionType, Type[BaseModel]],
 
         try:
             q_type = QuestionType(record["question_type"])
-            
+
             valid_record, model_name = validate_record(record, scheme, q_type)
             validated_records.append(valid_record.model_dump())
 
         except (ValidationError, ValueError) as e:
             logger.warning("Schema validation failed",
                 extra={"question_id": q_id,"error_type": type(e).__name__,"error_msg": str(e)})
-        
+
             flagged_records.append({**record,
                                     "error_type": type(e).__name__,
                                     "error_msg": str(e),
@@ -189,5 +189,5 @@ def enforce_schema_pipeline(df: pd.DataFrame,
     """
     if df["master_id"].duplicated().any():
         raise ValueError("Duplicate master_id detected in dataset")
-    scheme = get_scheme(mode=mode, source=source, tier=tier)
+    scheme = get_scheme(mode=mode, tier=tier)
     return enforce_schema(scheme, df)

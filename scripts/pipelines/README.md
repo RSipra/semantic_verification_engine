@@ -35,7 +35,7 @@ cannot be repeated can still be accounted for.
 | receipt | how the pass closed out | pass |
 | quarantine | what failed and why | failure |
 
-Prefect and logger output in `logs/`, which nothing reads programmatically. 
+Prefect and logger output in `logs/`, which nothing reads programmatically.
 
 ## Principles for reporting:
 
@@ -58,7 +58,7 @@ Run ids are prefixed by tree: `run*` for the real tree, `test*` for trial runs.
 A trial artifact is therefore identifiable even if it lands in the wrong
 directory.
 
-See `data/07_pipeline_logs/runs/README.md` for what is kept and why.  
+See `data/07_pipeline_logs/runs/README.md` for what is kept and why.
 
 ## Vocabulary
 
@@ -143,7 +143,7 @@ entry in `ENRICHMENT_STRATEGY`, not a code path — adding a pass is a
 configuration change.
 
 The DTO chain is the validation gate: `DraftQuestion → LexDraftQuestion →
-SyntheticStandard`. Nothing mutates in place, and successful construction of the
+BronzeStandard / BronzeMCQ`. Nothing mutates in place, and successful construction of the
 next DTO *is* the check that the pass produced what it claimed.
 
 Batch size is set by **LLM attention limits established in the tracer**, not by

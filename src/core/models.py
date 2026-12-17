@@ -10,11 +10,11 @@ at pass 2, carrying a 'legacy' sentinel for generation_prompt_version).
     GenPipelineMetadata          run metadata (model, timestamp, pipeline id)
       └─ DraftQuestion           + generation pass: core Q/A, grounding, syn_id
            └─ LexDraftQuestion   + pass 2 (lexical): hints, explanation, answer variations
-                └─ BaseQuestion  + pass 3 (semantic): entity refs, lore concepts
+                └─ EnrichedQuestion  + pass 3 (semantic): entity refs, lore concepts
 
-Tier schemas branch from BaseQuestion:
-    BaseQuestion
-      ├─ SyntheticStandard / LegacyStandard   Bronze gate (currently identical)
+Tier schemas branch from EnrichedQuestion:
+    EnrichedQuestion
+      ├─ BronzeStandard       Bronze gate (one class per format; source rules live in DraftQuestion)
       ├─ SilverStandard                       audit ledger: embeddings, judge traces
       ├─ GoldStandard                         lean runtime projection (metadata shed)
       ├─ ProductionStandard_Green / _Blue     Context Refinery features (dev / stable)
@@ -25,14 +25,6 @@ mixin second for consistent MRO). Routing via VALIDATION_REGISTRY,
 OFFLINE_HANDOFF_REGISTRY, RUNTIME_REGISTRY at the bottom of the module.
 
 TODO: reconcile MCQ and Standard into one - impacts runtime (separate refactor)
-TODO: LegacyStandard / SyntheticStandard are now identical (both `pass` over
-      BaseQuestion) - source-specific requirements moved into DraftQuestion
-      validators. Retained only as VALIDATION_REGISTRY keys. Collapse alongside
-      the validation pipeline refactor.
-TODO: BaseQuestion is no longer a base - it's the enriched terminal of the
-      generation chain and the tier branch point. Name predates the DTO
-      restructure. Rename (e.g. EnrichedQuestion) when touching the tiers
-      to avoid confusion / misinterpretation.      
 """
 
 import math
@@ -41,7 +33,7 @@ import hashlib
 import base64
 from enum import Enum
 from typing import (List, Optional, Self, Dict, Literal, TYPE_CHECKING, Any, Annotated,)
-from pydantic import (BaseModel, field_validator, Field, model_validator, 
+from pydantic import (BaseModel, field_validator, Field, model_validator,
                       ConfigDict, ValidationInfo, StringConstraints,)
 import numpy as np
 from core.constants import QuestionType, QuestionSource, AnswerType
@@ -95,7 +87,7 @@ class DraftQuestion(GenPipelineMetadata):
         description="Traceable id for legacy question to originating legacy dataset"
         )
     syn_id: Optional[str] = Field(
-        default=None, 
+        default=None,
         description="Traceable id for synthetic types(Run/Batch/Job/Candidate/QID)")
     generation_prompt_version: str = Field(
         description=("Prompt for generation, required for Synthetic question types"
@@ -103,9 +95,9 @@ class DraftQuestion(GenPipelineMetadata):
     )
     question_type: QuestionType
     question_source: QuestionSource
-    # TODO(pending design change #9 C, item 8): reject empty strings (min_length=1) here
-    # and on the synthetic-only Optionals below. A response schema guarantees a key is
-    # present, not that it has content, so "" currently passes.
+    # TODO: reject empty strings (min_length=1) here and on the synthetic-only
+    # Optionals below. A response schema guarantees a key is present, not that it
+    # has content, so "" currently passes.
     question: str
     answer: str
     # mcq_options is Optional (unlike validation pipeline gates). The enrichment passes never
@@ -147,7 +139,7 @@ class DraftQuestion(GenPipelineMetadata):
             raise ValueError("Record is missing its grounding source_quote entry \
                 required for deduplication")
         return self
-    
+
     @model_validator(mode='after')
     def check_mcq_options(self):
         """Ensure that MCQ questions have exactly 4 options and that the answer is one of them"""
@@ -160,7 +152,7 @@ class DraftQuestion(GenPipelineMetadata):
 
 class LexDraftQuestion(DraftQuestion):
     """
-    Fields added by the Lexical enrichment (second) LLM pass 
+    Fields added by the Lexical enrichment (second) LLM pass
     in the generation pipeline for both legacy and synthetic questions
     """
     lex_enrich_prompt_version: str
@@ -181,7 +173,7 @@ class LexDraftQuestion(DraftQuestion):
     @field_validator('hint_1', 'hint_2', 'hint_3', 'explanation', mode='before')
     @classmethod
     def no_empty_strings(cls, v:str):
-        """Ensure the hint and explanation fields are not empty strings 
+        """Ensure the hint and explanation fields are not empty strings
         (after stripping whitespace)"""
         if isinstance(v, str) and len(v.strip()) == 0:
             raise ValueError("Field cannot be empty or whitespace.")
@@ -198,38 +190,39 @@ class LexDraftQuestion(DraftQuestion):
 
         if q_type == QuestionType.EX and len(ans_var)>3 :
             raise ValueError('EX questions must have at most 3 answer variations')
-        
+
         if any(not v.strip() for v in ans_var):
             raise ValueError('answer variations cannot be empty or whitespace')
         return self
-    
-# Basic schema for all question types to inherit
-class BaseQuestion(LexDraftQuestion):
+
+# End of the producer chain (all three passes); parent of every tier class
+class EnrichedQuestion(LexDraftQuestion):
     """
-    Semantic enrichment pass 
+    Question after all three producer passes
+    (generation, lexical, semantic): the fields every tier starts from.
     """
     semantic_enrich_prompt_version: str
     semantic_entity_refs: List[str]
     semantic_lore_concepts: List[str]
 
-# MCQ mixing to be added to MCQ classes along with BaseQuestion to decouple 
+# MCQ mixing to be added to MCQ classes along with EnrichedQuestion to decouple
 # core fields so GoldMCQ doesn't indirectly inherit Silver audit fields that were shed.
 class MCQuestion(BaseModel):
     """
     Mixin that adds MCQ-specific fields and validation to any tier schema.
-    Inherits from BaseModel (not BaseQuestion) so it can be composed cleanly
-    across all tiers without dragging a second BaseQuestion chain into the
+    Inherits from BaseModel (not EnrichedQuestion) so it can be composed cleanly
+    across all tiers without dragging a second EnrichedQuestion chain into the
     class hierarchy. Always paired with a tier-specific parent:
-        LegacyMCQ(LegacyStandard, MCQuestion)
+        BronzeMCQ(BronzeStandard, MCQuestion)
         SilverMCQ(SilverStandard, MCQuestion)
         GoldMCQ(GoldStandard, MCQuestion)
     """
     # TYPE HINTING ONLY: Prevents Pylance 'unknown attribute' errors.
     # At runtime, Pydantic ignores this. The @model_validator(mode='after')
     # safely accesses `self.answer` because the final composed class
-    # (e.g. GoldMCQ) will inherit `answer` directly from BaseQuestion.
+    # (e.g. GoldMCQ) will inherit `answer` directly from EnrichedQuestion.
     # error happens because changed to a MCQ to mixin instead of inheriting
-    # BaseQuestion anymore
+    # EnrichedQuestion anymore
 
     if TYPE_CHECKING:
         answer: str
@@ -248,42 +241,27 @@ class MCQuestion(BaseModel):
             raise ValueError(f"Correct answer '{self.answer}' must be one of the options.")
         return self
 
-class SyntheticStandard(BaseQuestion):
+class BronzeStandard(EnrichedQuestion):
     """
-    STRICT schema for new FR/EX questions. 
-    Enforces 'source_reference' and 'source_quote' to ensure
-    high-quality grounding and prevent duplicates in the Content Factory.
-    """
-    pass
-
-class SyntheticMCQ(SyntheticStandard, MCQuestion):
-    """
-    STRICT schema for new multiple-choice questions (MCQ). 
-    Inerits MCQ behavior from MCQ_question and full Synthetic
-    columns from Synthetic standard.
-    """
-    pass      
-
-class LegacyStandard(BaseQuestion):
-    """
-    Inherits base question and adds legacy identifier
+    Bronze gate for FR/EX questions, legacy and synthetic alike: a record that
+    builds as this class may enter Bronze. Source rules (e.g. synthetic records
+    need source_reference and source_quote) live in DraftQuestion's validators.
     """
     pass
 
-class LegacyMCQ(LegacyStandard, MCQuestion):
+class BronzeMCQ(BronzeStandard, MCQuestion):
     """
-    STRICT schema for new multiple-choice questions (MCQ). 
-    Inerits MCQ behavior from MCQ_question and full Legacy
-    columns from Legacy standard.
+    Bronze gate for MCQ questions: BronzeStandard plus the MCQ mixin
+    (exactly 4 options, answer among them).
     """
     pass
 
 class EnrichmentFlag(BaseModel):
     """
     Represents a specific diagnostic finding from the LLM Enrichment Audit.
-    
-    This class captures granular failures or warnings identified during the 
-    LLM judge validation of synthetically generated fields (hints, explanation, 
+
+    This class captures granular failures or warnings identified during the
+    LLM judge validation of synthetically generated fields (hints, explanation,
     answer variations). It allows for targeted debugging of the enrichment prompts
     (lexical enrichment, semantic context variations) within the generation pipeline
     """
@@ -292,7 +270,7 @@ class EnrichmentFlag(BaseModel):
     flag_notes: str
 
 # Audit layer and system invariant (stores metadata for traceability)
-class SilverStandard(BaseQuestion):
+class SilverStandard(EnrichedQuestion):
     """
     The Silver Tier schema for Standard (FR/EX) questions.
     Captures full audit traces, embeddings, and model lineage.
@@ -348,12 +326,12 @@ class SilverStandard(BaseQuestion):
     llm_judge_model: str    # each question source has atleast one LLM judge pass
     judge_RAGtriad_prompt_version: Optional[str] = None
     judge_enrich_col_prompt_version: Optional[str] =None
-    
+
     # validation: deduplication of synthetic vs. existing Gold
     dedupe_action: Optional[str] = None
     closest_legacy_id: Optional[int] = None
     max_similarity_score: Optional[float] = None
-    
+
     @field_validator('enrich_audit_flags', mode='before')
     @classmethod
     def deserialize_audit_flags(cls, v):
@@ -372,8 +350,8 @@ class SilverStandard(BaseQuestion):
     @model_validator(mode='after')
     def verify_master_id(self):
         """
-        Mathematically verifies that the master_id perfectly matches the deterministic 
-        MD5 base64url hash of the question payload (ADR-P2-021). Prevents referential 
+        Mathematically verifies that the master_id perfectly matches the deterministic
+        MD5 base64url hash of the question payload (ADR-P2-021). Prevents referential
         corruption by ensuring IDs cannot be accidentally reassigned or scrambled during merges.
         """
         # 1. Recreate the exact payload from assign_master_ids
@@ -393,7 +371,7 @@ class SilverStandard(BaseQuestion):
     @model_validator(mode="after")
     def validate_origin_integrity(self) -> Self:
         """
-        Enforces strictness for synthetic data while allowing 
+        Enforces strictness for synthetic data while allowing
         nulls for legacy bootstrap data.
         """
         # 1. Define required fiels for each question source
@@ -427,7 +405,7 @@ class SilverStandard(BaseQuestion):
                 "judge_enrich_col_prompt_version": self.judge_enrich_col_prompt_version
             }
         else:
-            return self # safety 
+            return self # safety
         # 2. record which fields are missing in a list
         missing = [field_name for field_name, value in check_map.items() if value is None]
         # 3. raise error message
@@ -437,7 +415,7 @@ class SilverStandard(BaseQuestion):
                 f"The following required fields are missing/null: {missing}"
             )
         return self
-    
+
     @model_validator(mode='after')
     def check_at_least_one_judge_pass(self) -> 'SilverStandard':
         """Each question source (legacy, synthetic) has run it's required LLM pass"""
@@ -452,7 +430,7 @@ class SilverMCQ(SilverStandard, MCQuestion):
     """
     Core schema for Silver Multiple Choice (MCQ) questions.
     Inherits core fields from SilverStandard and requires exactly 4 options.
-    Validation ensures the designated correct answer is present within the options. 
+    Validation ensures the designated correct answer is present within the options.
     """
     mcq_distractors_embeddings: List[List[float]]
 
@@ -463,8 +441,8 @@ class SilverMCQ(SilverStandard, MCQuestion):
     mcq_closest_distractor: str
 
 # Projection of Silver for handoff for enrichment layer
-class GoldStandard(BaseQuestion):
-    """ Final gold FR, EX schema """ 
+class GoldStandard(EnrichedQuestion):
+    """ Final gold FR, EX schema """
     # ensure that shedded columns are dropped
     model_config = ConfigDict(extra='ignore')
     # required (check 1. confirm master_id is the right shape / format)
@@ -481,21 +459,21 @@ class GoldStandard(BaseQuestion):
     answer_variations_embeddings: List[List[float]]
     source_quote_embeddings: Optional[List[float]] = None
 
-    # for traceability only 
+    # for traceability only
     original_question_id: Optional[int] = None
     syn_id: Optional[str] = None
 
     # optional because they are null for Legacy
     source_reference: Optional[str] = None
     source_quote: Optional[str] = None
-    
+
     @model_validator(mode='before')
     @classmethod
     def shed_rectangular_nulls(cls, data: dict) -> dict:
         """
-        Data Engineering Bridge: Pandas DataFrames are perfectly rectangular, 
+        Data Engineering Bridge: Pandas DataFrames are perfectly rectangular,
         meaning FR/EX rows will inevitably contain empty 'mcq_options' columns.
-        This intercepts the raw Pandas dictionary and sheds any empty fields 
+        This intercepts the raw Pandas dictionary and sheds any empty fields
         before the strict `extra="forbid"` check is applied.
         """
         clean_data = {}
@@ -504,15 +482,15 @@ class GoldStandard(BaseQuestion):
             # Drop it if it is None or a Pandas NaN (float nan).
             if v is not None and not (isinstance(v, float) and math.isnan(v)):
                 clean_data[k] = v
-  
+
         return clean_data
-    
+
     # check 2. check deterministic math of the master_id corresponds to question data
     @model_validator(mode='after')
     def verify_master_id(self):
         """
-        Mathematically verifies that the master_id perfectly matches the deterministic 
-        MD5 base64url hash of the question payload (ADR-P2-021). Prevents referential 
+        Mathematically verifies that the master_id perfectly matches the deterministic
+        MD5 base64url hash of the question payload (ADR-P2-021). Prevents referential
         corruption by ensuring IDs cannot be accidentally reassigned or scrambled during merges.
         """
         # 1. Recreate the exact payload from assign_master_ids
@@ -530,7 +508,7 @@ class GoldStandard(BaseQuestion):
         return self
 
 class GoldMCQ(GoldStandard, MCQuestion):
-    """ Final Gold MCQ schema. Combines Gold-tier metadata 
+    """ Final Gold MCQ schema. Combines Gold-tier metadata
     with Silver-tier MCQ validation logic. """
 
     mcq_distractors_embeddings: List[List[float]]
@@ -541,7 +519,7 @@ class ProductionStandard_Green(GoldStandard):
     Full production FR, EX schema with
     feature experimentation
     (Gold + context refinery features)
-    """ 
+    """
     # ensure that shedded columns are dropped
     model_config = ConfigDict(extra='ignore', arbitrary_types_allowed=True) # for tensors
 
@@ -553,7 +531,7 @@ class ProductionStandard_Green(GoldStandard):
     answer_tokens: List[str]
     combined_unique_tokens: List[str]
     main_keyword: str
-    
+
     # NER features to come
 
 # Context Refinery model (Gold + Context Features) - for development / experimentation
@@ -582,13 +560,13 @@ class ProductionMCQ_Blue(ProductionStandard_Blue, GoldMCQ):
     Pure schema composition layer.
     No additional fields or behavior.
     Represents the canonical MCQ storage contract for runtime handoff.
-    """ 
+    """
     pass
 
 class RuntimeStandard_Green(ProductionStandard_Green):
     """
     At warmup, after tensor hydration
-    
+
     Normalizes legacy numeric identifiers during runtime hydration.
 
     Why this is needed:
@@ -605,7 +583,7 @@ class RuntimeStandard_Green(ProductionStandard_Green):
 
     This preserves strict runtime guarantees for evaluator routing logic,
     which depends on deterministic identifier semantics.
-    """ 
+    """
     model_config = ConfigDict(extra="ignore", arbitrary_types_allowed=True,
                               populate_by_name=True, validate_assignment=False)
     # tensors calculated upfront during runtime warmup for session
@@ -625,7 +603,7 @@ class RuntimeStandard_Green(ProductionStandard_Green):
     @classmethod
     def validate_runtime_tensors(cls, v: Any, info: ValidationInfo) -> Any:
         """
-        Validates that tensors are present, are numpy arrays, 
+        Validates that tensors are present, are numpy arrays,
         and match the SBERT 384-dimension requirement.
         """
         # 1. Grab the field name or default to an empty string to keep type checkers happy
@@ -643,13 +621,13 @@ class RuntimeStandard_Green(ProductionStandard_Green):
                 raise ValueError(f"Vector {fname} must be (384,). Got {v.shape}")
 
         return v
-    
+
     # @field_validator("original_question_id", mode="before")
     # def normalize_id(cls, v):
     #     if v is None:
     #         return None
     #     return int(v)
-    
+
     # @field_validator("mcq_options", mode="before")
     # @classmethod
     # def normalize_options(cls, v):
@@ -664,13 +642,13 @@ class RuntimeMCQ_Green(RuntimeStandard_Green, ProductionMCQ_Green):
     # NOTE: Type `Any` is used to bypass Pydantic's internal validation
     # checks for non-standard types (torch.Tensor), ensuring near-instant
     # `Question` object instantiation during the warmup loop.
-    
+
     mcq_distractors_embeddings_tensor_matrix : Any
-    
+
 class RuntimeStandard_Blue(ProductionStandard_Blue):
     """
     At warmup, after tensor hydration
-    
+
     Normalizes legacy numeric identifiers during runtime hydration.
 
     Why this is needed:
@@ -687,11 +665,11 @@ class RuntimeStandard_Blue(ProductionStandard_Blue):
 
     This preserves strict runtime guarantees for evaluator routing logic,
     which depends on deterministic identifier semantics.
-    
-    """ 
+
+    """
     model_config = ConfigDict(extra="ignore", arbitrary_types_allowed=True,
                               populate_by_name=True, validate_assignment=False)
-    
+
     # tensors calculated upfront during runtime warmup for session
     # NOTE: Type `Any` is used to bypass Pydantic's internal validation
     # checks for non-standard types (torch.Tensor), ensuring near-instant
@@ -708,7 +686,7 @@ class RuntimeStandard_Blue(ProductionStandard_Blue):
     @classmethod
     def validate_runtime_tensors(cls, v: Any, info: ValidationInfo) -> Any:
         """
-        Validates that tensors are present, are numpy arrays, 
+        Validates that tensors are present, are numpy arrays,
         and match the SBERT 384-dimension requirement.
         """
         # 1. Grab the field name or default to an empty string to keep type checkers happy
@@ -726,13 +704,13 @@ class RuntimeStandard_Blue(ProductionStandard_Blue):
                 raise ValueError(f"Vector {fname} must be (384,). Got {v.shape}")
 
         return v
-    
+
     # @field_validator("original_question_id", mode="before")
     # def normalize_id(cls, v):
     #     if v is None:
     #         return None
     #     return int(v)
-    
+
     # @field_validator("mcq_options", mode="before")
     # @classmethod
     # def normalize_options(cls, v):
@@ -741,12 +719,12 @@ class RuntimeStandard_Blue(ProductionStandard_Blue):
     #     if isinstance(v, float) and math.isnan(v):
     #         return []
     #     return v
-    
-# in-game hydration / validation with warmup tensors    
+
+# in-game hydration / validation with warmup tensors
 class RuntimeMCQ_Blue(RuntimeStandard_Blue, ProductionMCQ_Blue):
     """
     At warmup, after tensor hydration
-    """ 
+    """
     # tensors calculated upfront during runtime warmup for session
     # NOTE: Type `Any` is used to bypass Pydantic's internal validation
     # checks for non-standard types (torch.Tensor), ensuring near-instant
@@ -755,7 +733,7 @@ class RuntimeMCQ_Blue(RuntimeStandard_Blue, ProductionMCQ_Blue):
 
 ## Model routing
 
-SchemeMap = Dict[QuestionType, type] 
+SchemeMap = Dict[QuestionType, type]
 
 # routing for models at runtime (devlopment vs. stable modes)
 OFFLINE_HANDOFF_REGISTRY: Dict[str, SchemeMap]  = {
@@ -785,39 +763,21 @@ RUNTIME_REGISTRY: Dict[str, SchemeMap]  = {
     }
 }
 
-# routing for the `qa_validation_pipeline` in Content Factory    
-VALIDATION_REGISTRY: Dict[QuestionSource, Dict[DataTier, SchemeMap]] = { 
-    QuestionSource.LEGACY:{
-        DataTier.BRONZE:{
-            QuestionType.EX : LegacyStandard,
-            QuestionType.FR : LegacyStandard,
-            QuestionType.MCQ: LegacyMCQ 
-            }, 
-        DataTier.SILVER:{ 
-            QuestionType.EX : SilverStandard,
-            QuestionType.FR : SilverStandard,
-            QuestionType.MCQ: SilverMCQ },
-        DataTier.GOLD:{ 
-            QuestionType.EX : GoldStandard,
-            QuestionType.FR : GoldStandard,
-            QuestionType.MCQ: GoldMCQ
-            }
+# routing for the `qa_validation_pipeline` in Content Factory
+VALIDATION_REGISTRY: Dict[DataTier, SchemeMap] = {
+    DataTier.BRONZE:{
+        QuestionType.EX : BronzeStandard,
+        QuestionType.FR : BronzeStandard,
+        QuestionType.MCQ: BronzeMCQ
         },
-    QuestionSource.SYNTHETIC:{
-        DataTier.BRONZE:{
-            QuestionType.EX : SyntheticStandard,
-            QuestionType.FR : SyntheticStandard,
-            QuestionType.MCQ: SyntheticMCQ 
-            }, 
-        DataTier.SILVER:{ 
-            QuestionType.EX : SilverStandard,
-            QuestionType.FR : SilverStandard,
-            QuestionType.MCQ: SilverMCQ
-            }, 
-        DataTier.GOLD:{
-            QuestionType.EX : GoldStandard,
-            QuestionType.FR : GoldStandard,
-            QuestionType.MCQ: GoldMCQ
-            }
+    DataTier.SILVER:{
+        QuestionType.EX : SilverStandard,
+        QuestionType.FR : SilverStandard,
+        QuestionType.MCQ: SilverMCQ
+        },
+    DataTier.GOLD:{
+        QuestionType.EX : GoldStandard,
+        QuestionType.FR : GoldStandard,
+        QuestionType.MCQ: GoldMCQ
         }
     }

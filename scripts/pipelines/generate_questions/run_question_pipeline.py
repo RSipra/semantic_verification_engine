@@ -135,7 +135,7 @@ class PipelineRun:
 
     def run_semantic(self, questions: Sequence[DraftQuestion]) -> PassResult:
         """Semantic enrichment: expects lex's LexDraftQuestions (the pass rejects plain drafts);
-        returns SyntheticStandard / SyntheticMCQ."""
+        returns BronzeStandard / BronzeMCQ."""
         return enrichment_pass(run_id=self.run_id,
                                dto_list=questions,
                                configuration=SEMANTIC_CONFIG,
