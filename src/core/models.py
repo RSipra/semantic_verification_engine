@@ -103,6 +103,9 @@ class DraftQuestion(GenPipelineMetadata):
     )
     question_type: QuestionType
     question_source: QuestionSource
+    # TODO(pending design change #9 C, item 8): reject empty strings (min_length=1) here
+    # and on the synthetic-only Optionals below. A response schema guarantees a key is
+    # present, not that it has content, so "" currently passes.
     question: str
     answer: str
     # mcq_options is Optional (unlike validation pipeline gates). The enrichment passes never
