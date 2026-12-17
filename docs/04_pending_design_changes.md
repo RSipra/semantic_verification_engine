@@ -620,8 +620,8 @@ The source split (legacy vs synthetic) is a difference in **behaviour** (which c
 
 - [ ] **C · Models refactor** (before Books 4 and 7): items 1–6 and 8; tests (existing suites pass after the rename; one test that a legacy-shaped `DraftQuestion` reaches the Bronze class)
 - [ ] **A · Output and staging** (before Books 4 and 7): one file per pass per run; folders by position; `promote_run.py` with tests on invented data
-- [ ] **Migrate Book 3** to the new layout (throwaway script): merge the 9 semantic batch files into one `output/` file, move generation and lex files to `checkpoints/`
-- [ ] **Promote** Book 3 and its gap re-runs; then Books 4 and 7 as they are run
+- [ ] ~~Migrate Book 3~~ dropped (2026-12-17): Book 3 is re-run in full on the new layout instead (run review 2026-12-11, Decision); the first run stays as the baseline and is not promoted
+- [ ] **Promote** the Book 3 re-run; then Books 4 and 7 as they are run
 - [ ] **Docs:** design doc (P2 data lifecycle table, Figure 5, invariants) with #2; ADR for staging and promotion, or fold into the validation ADR
 - [ ] **Later, with #4:** the legacy importer and the start-mid-chain mode
 - [ ] **Later, with validation v0:** validation reads `bronze/*.jsonl`; add scope and overlap checks if needed
