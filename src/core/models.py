@@ -56,6 +56,12 @@ CorpusId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
 # sha256 of a file's raw bytes: 64 lowercase hex
 Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
+# helper validator for empty str
+def _reject_blank(v: Any) -> Any:
+    """Reject a str that is empty or whitespace only; anything else (incl. None) passes."""
+    if isinstance(v, str) and not v.strip():
+        raise ValueError("Field cannot be empty or whitespace.")
+    return v
 
 class GenPipelineMetadata(BaseModel):
     """
@@ -78,8 +84,16 @@ class GenPipelineMetadata(BaseModel):
                      "from. One entry per source (several for future thematic questions). "
                      "None = lineage unknown, or source_reference did not map to a source file."))
 
+# Fields a synthetic record must carry (legacy records have none of them)
+SYNTHETIC_REQUIRED = ("syn_id", "source_reference", "source_quote",
+                      "llm_predicted_category", "llm_predicted_difficulty")
+
 class DraftQuestion(GenPipelineMetadata):
-    """Core fields  """
+    """
+    Core fields
+    Source rules: legacy records need original_question_id; synthetic records
+    need every field in SYNTHETIC_REQUIRED (one error lists all that are missing).
+    """
     model_config = ConfigDict(use_enum_values=True)
 
     original_question_id: Optional[int] = Field(
@@ -95,9 +109,6 @@ class DraftQuestion(GenPipelineMetadata):
     )
     question_type: QuestionType
     question_source: QuestionSource
-    # TODO: reject empty strings (min_length=1) here and on the synthetic-only
-    # Optionals below. A response schema guarantees a key is present, not that it
-    # has content, so "" currently passes.
     question: str
     answer: str
     # mcq_options is Optional (unlike validation pipeline gates). The enrichment passes never
@@ -124,20 +135,22 @@ class DraftQuestion(GenPipelineMetadata):
             data.setdefault('generation_prompt_version', 'legacy')
         return data
 
+    @field_validator('question', 'answer', *SYNTHETIC_REQUIRED, mode='before')
+    @classmethod
+    def no_blank_core_fields(cls, v: Any) -> Any:
+        """Core text fields may be missing (None) where the source allows it, never blank."""
+        return _reject_blank(v)
+
     @model_validator(mode='after')
     def validate_source_metadata(self):
         """Make sure required source meta data is present
         """
         if self.question_source == "legacy" and self.original_question_id is None:
             raise ValueError("Legacy Record missing `original_question_id`.")
-        if self.question_source == "synthetic" and self.syn_id is None:
-            raise ValueError("Synthetic Record missing `syn_id`.")
-        if self.question_source == "synthetic" and self.source_reference is None:
-            raise ValueError("Record is missing its grounding source_reference \
-                             entry required for deduplication")
-        if self.question_source == "synthetic" and self.source_quote is None:
-            raise ValueError("Record is missing its grounding source_quote entry \
-                required for deduplication")
+        if self.question_source == "synthetic":
+            missing = [f for f in SYNTHETIC_REQUIRED if getattr(self, f) is None]
+            if missing:
+                raise ValueError(f"Synthetic record missing required fields: {missing}")
         return self
 
     @model_validator(mode='after')
@@ -172,12 +185,10 @@ class LexDraftQuestion(DraftQuestion):
 
     @field_validator('hint_1', 'hint_2', 'hint_3', 'explanation', mode='before')
     @classmethod
-    def no_empty_strings(cls, v:str):
+    def no_empty_strings(cls, v:Any):
         """Ensure the hint and explanation fields are not empty strings
         (after stripping whitespace)"""
-        if isinstance(v, str) and len(v.strip()) == 0:
-            raise ValueError("Field cannot be empty or whitespace.")
-        return v
+        return _reject_blank(v)
 
     @model_validator(mode='after')
     def check_answer_variations(self):

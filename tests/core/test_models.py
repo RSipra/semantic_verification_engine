@@ -175,22 +175,21 @@ def test_non_mcq_draft_needs_no_options():
 # ---------------------------------------------------------------------------------------
 # DraftQuestion: planned rules, not built yet
 # ---------------------------------------------------------------------------------------
-@pytest.mark.xfail(strict=True, reason="planned: synthetic records require category and difficulty")
 @pytest.mark.parametrize("field", ["llm_predicted_category", "llm_predicted_difficulty"])
 def test_synthetic_draft_requires_category_and_difficulty(field):
     with pytest.raises(ValidationError):
         DraftQuestion(**synthetic(**{field: None}))
 
 
-@pytest.mark.xfail(strict=True, reason="planned: empty strings are rejected")
 @pytest.mark.parametrize(
     "field",
     ["question", "answer", "source_reference", "source_quote",
      "llm_predicted_category", "llm_predicted_difficulty"],
 )
-def test_synthetic_draft_rejects_empty_strings(field):
+@pytest.mark.parametrize("value", ["", "   "], ids=["empty", "whitespace"])
+def test_synthetic_draft_rejects_empty_strings(field, value):
     with pytest.raises(ValidationError):
-        DraftQuestion(**synthetic(**{field: ""}))
+        DraftQuestion(**synthetic(**{field: value}))
 
 
 def test_legacy_draft_still_allows_missing_synthetic_fields():
@@ -233,6 +232,16 @@ def test_lex_draft_converts_numpy_arrays_to_lists():
     lex = LexDraftQuestion(**synthetic(), **{**LEX, "answer_variations": np.array(["blue"])})
     assert lex.answer_variations == ["blue"]
 
+@pytest.mark.parametrize("cls_name", ["lex", "bronze"])
+def test_blank_core_field_rejected_in_later_classes(cls_name):
+    """The rule is inherited: a later validator with the same name would silently drop it."""
+    record = {**synthetic(question="   "), **LEX}
+    cls = LexDraftQuestion
+    if cls_name == "bronze":
+        record.update(SEMANTIC)
+        cls = bronze_class(QuestionType.FR, QuestionSource.SYNTHETIC)
+    with pytest.raises(ValidationError):
+        cls(**record)
 
 # ---------------------------------------------------------------------------------------
 # Bronze gate: the class each format reaches after semantic enrichment
