@@ -614,11 +614,13 @@ The source split (legacy vs synthetic) is a difference in **behaviour** (which c
 7. **Book 3 is unaffected** if records store field values only (`model_dump()`); confirm with `grep -l "SyntheticStandard" data/08_generated/*`.
 8. **Reject empty strings** in `DraftQuestion`: a response schema guarantees a key is present, not that it has content, so `""` passes today. `min_length=1` on the required strings (`question`, `answer`) and on the synthetic-only Optionals when they are set (`source_reference`, `source_quote`, category, difficulty); `None` stays allowed for legacy. Planned with the structured-output change (run review 2026-12-11, Book 3), not built then. Check first that no Book 3 record has an empty string.
 
+**Built (2026-12-17):** items 1, 2, 4, 6 and 8 (commits a83fd3da, 17d675d8; characterisation tests first in 6c499ba0, `tests/core/test_models.py`). Names: `BronzeStandard` / `BronzeMCQ`, `EnrichedQuestion`; tiers stay siblings of `EnrichedQuestion`. Item 6: enforced (every Book 3 record has both fields), via `SYNTHETIC_REQUIRED`. Item 8: a blank check on the core text fields (empty or whitespace; `None` still allowed where the source permits). Item 7: checked, no stored record names a class (441 records). Item 3 belongs to the validation pipeline, not built yet; item 5 is a standing rule. `07-2_legacy_val_v0.ipynb` was left unchanged: it uses the frozen tracer module, not `core.models`.
+
 **Legacy importer** (later, with the orchestrator modes in #4). Legacy rows enter through a separate module that converts each row into a valid `DraftQuestion` (`question_source = legacy`, `original_question_id`, the `'legacy'` placeholder for `generation_prompt_version`, synthetic-only fields left `None`). No LLM calls. The orchestrator then runs `steps()[1:]` (lex, semantic) with the importer as the first input: the "start mid-chain" mode. The `'legacy'` placeholder logic moves from `DraftQuestion` into the importer. A raw-input model for the Phase 1 data, if needed, stays private to the importer. The mode is additive: full-chain runs and their tests are unchanged.
 
 ### Actions
 
-- [ ] **C · Models refactor** (before Books 4 and 7): items 1–6 and 8; tests (existing suites pass after the rename; one test that a legacy-shaped `DraftQuestion` reaches the Bronze class)
+- [X] **C · Models refactor** (before Books 4 and 7): items 1–6 and 8; tests (existing suites pass after the rename; one test that a legacy-shaped `DraftQuestion` reaches the Bronze class). Done 2026-12-17, see Built above
 - [ ] **A · Output and staging** (before Books 4 and 7): one file per pass per run; folders by position; `promote_run.py` with tests on invented data
 - [ ] ~~Migrate Book 3~~ dropped (2026-12-17): Book 3 is re-run in full on the new layout instead (run review 2026-12-11, Decision); the first run stays as the baseline and is not promoted
 - [ ] **Promote** the Book 3 re-run; then Books 4 and 7 as they are run
