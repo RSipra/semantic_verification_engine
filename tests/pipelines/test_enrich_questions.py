@@ -145,6 +145,12 @@ def test_convert_quarantines_one_bad_record_keeps_the_rest(batch):
     assert entry.model_dump(mode="json")["failure_mode"] == FailureMode.DTO_CONSTRUCTION.value
 
 
+def test_write_jsonl_checkpoint_appends(tmp_path, batch):
+    out = tmp_path / "pass.jsonl"
+    enr.write_jsonl_checkpoint(batch[:1], out)
+    enr.write_jsonl_checkpoint(batch[1:2], out)
+    assert len(out.read_text(encoding="utf-8").splitlines()) == 2
+
 # =====================================================================================
 # The flow, with the API faked
 # =====================================================================================
@@ -196,7 +202,8 @@ def enr_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-a
         quarantine = [QuarantineEntry.model_validate(e)
                       for e in read_jsonl(runs_dir / f"{run_id}_{llm_pass}_quarantine.jsonl")]
         return NS(dtos=list(result.questions), status=result.status, quarantine=quarantine,
-                  actuals=receipt["actuals"], calls=read_jsonl(runs_dir / receipt["calls_file"]))
+                  actuals=receipt["actuals"], calls=read_jsonl(runs_dir / receipt["calls_file"]),
+                  files=sorted(output_dir.glob("*.jsonl")))
 
     return NS(run=run)
 
@@ -242,6 +249,17 @@ def test_flow_one_record_rejected(enr_env, fake, batch):   # (C)
     assert row["location"] == result.calls[0]["chunk_index"]
     assert (row["cause"], row["lost"], row["out_of"]) == (
         {FailureMode.DTO_CONSTRUCTION.value: 1}, 1, N)
+
+
+def test_flow_appends_every_batch_to_one_file(enr_env, fake, batch, monkeypatch):
+    """Two chunks write to the same file; the second must not overwrite the first."""
+    monkeypatch.setattr(enr, "CHUNK_SIZE", 2)
+    chunks = iter([batch[:2], batch[2:]])
+    result = enr_env.run(lambda *a, **k: fake.text_response(json.dumps(good_records(next(chunks)))),
+                         batch)
+    assert [p.name for p in result.files] == [f"test_enrich_{CONFIG['llm_pass']}_questions.jsonl"]
+    lines = result.files[0].read_text(encoding="utf-8").splitlines()
+    assert len(lines) == len(batch) == result.actuals["records_written"]
 
 
 # --- call-level failures: the whole batch is lost ------------------------------------
@@ -306,30 +324,30 @@ def test_flow_call_level_failure(enr_env, fake, batch, label, build, mode, error
 # Semantic pass: chained onto the lexical pass's output
 # =====================================================================================
 SEMANTIC = enr.semantic_config
- 
+
 # Fields the semantic pass adds, with invented values. Checked against the config below.
 SEM_FIELDS = {
     "semantic_entity_refs": ["Invented Test Door"],
     "semantic_lore_concepts": ["Invented colour lore"],
 }
- 
- 
+
+
 def test_semantic_fields_match_config():
     assert set(SEM_FIELDS) == set(SEMANTIC["enrichment_fields"])
- 
- 
+
+
 @pytest.fixture
 def lex_dtos(batch):
     """The lexical pass's output for `batch`: the semantic pass's input."""
     results, quarantine = run_convert(batch, good_records(batch))
     assert quarantine == []
     return results
- 
- 
+
+
 def semantic_records(dtos):
     return [{"question_id": d.syn_id, **SEM_FIELDS} for d in dtos]
- 
- 
+
+
 def test_semantic_convert_keeps_lexical_fields(lex_dtos):
     results, quarantine = enr.convert_to_dto(
         semantic_records(lex_dtos), lex_dtos, SEMANTIC, run_id="test_run",
@@ -342,8 +360,8 @@ def test_semantic_convert_keeps_lexical_fields(lex_dtos):
         assert r.hint_1 == LEX_FIELDS["hint_1"]                     # carried from pass 1
         assert r.lex_enrich_prompt_version == CONFIG["prompt_id"]   # pass 1's version kept
         assert r.semantic_enrich_prompt_version == SEMANTIC["prompt_id"]
- 
- 
+
+
 def test_flow_semantic_happy_path(enr_env, fake, lex_dtos):
     response = fake.text_response(json.dumps(semantic_records(lex_dtos)))
     result = enr_env.run(returns(response), lex_dtos, configuration=SEMANTIC)
@@ -352,8 +370,8 @@ def test_flow_semantic_happy_path(enr_env, fake, lex_dtos):
     assert result.quarantine == []
     assert result.actuals["records_written"] == N
     assert result.actuals["record_accounting_consistent"] is True
- 
- 
+
+
 def test_flow_semantic_rejects_lexical_pass_input(enr_env, fake, batch):
     # the semantic pass takes the lexical pass's output; raw drafts are refused up front
     with pytest.raises(TypeError, match="instances of"):

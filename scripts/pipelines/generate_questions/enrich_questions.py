@@ -116,7 +116,8 @@ from scripts.pipelines.generate_questions.generate_questions import (short_uuid,
                                                                      write_quarantine,
                                                                      format_counts,
                                                                      CONFIG_PATH, CALLS,
-                                                                     PassResult)
+                                                                     PassResult,
+                                                                     QUESTIONS)
 
 import notebook_support.notebook_config as nb_cfg
 
@@ -146,7 +147,7 @@ def write_jsonl_checkpoint(draft_questions: list[DraftQuestion], output_file: Pa
     """
     Write a list of DTOs to a jsonl file for checkpointing.
 
-    Writes a whole batch of DTOs, replacing the file. Uses model_dump_json
+    Writes a single batch of DTOs, appending to the pass's file. Uses model_dump_json
     so Pydantic types serialise correctly. For accumulating plain dicts,
     see `append_jsonl()`.
 
@@ -154,7 +155,7 @@ def write_jsonl_checkpoint(draft_questions: list[DraftQuestion], output_file: Pa
         dtos: List of DTO objects to write to the file.
         output_file: Path to the output jsonl file.
     """
-    with open(output_file, "w", encoding="utf-8") as f:
+    with open(output_file, "a", encoding="utf-8") as f:
         for dto in draft_questions:
             f.write(dto.model_dump_json() + "\n")
 
@@ -700,7 +701,7 @@ def enrichment_pass(run_id: str,
         output_file = build_run_artifact_path(output_dir,
                                               run_id,
                                               llm_pass,
-                                              f"{question_type}_batch{batch_index}.jsonl"
+                                              QUESTIONS
                                               )
         write_jsonl_checkpoint(draft_questions, output_file)
         #   2.7.2. accounting for API call

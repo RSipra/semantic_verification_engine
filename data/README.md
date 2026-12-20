@@ -10,7 +10,7 @@
     * `manifests/`: "Flight Plans" (JSON configurations saved before a run starts) and per-call logs. Quarantine files (`*_quarantine.jsonl`) stay local: they can quote the book.
     * `runs/`: "Receipts" (JSON summaries saved after a run finishes).
     * `logs/`: Raw console output logs from Prefect (local only).
-* **08_generated**: JSONL output from the Gemini Generation Pipeline: generation, lex and semantic enrichment, one file per batch. Tracked with DVC.
+* **08_generated**: JSONL output from the Gemini Generation Pipeline: generation, lex and semantic enrichment, one file per pass per run. Tracked with DVC.
 * **09_themes**: Curated collections of text excerpts for cross-book thematic generation (e.g., "Dobby's arc").
 * **10_backups**: Saved Docker images, kept for rollback. Currently holds the Phase 1 image (exact-answer matching evaluator).
 +* **11_runtime_session_reports_metrics**: Session reports and metrics from the deployed game.
@@ -30,4 +30,3 @@ To get the `generate_question` pipeline running locally:
 1.  **Add Source Data:** Place your text files in `data/06_books/` (e.g. `prisoner_of_azkaban_chapter_01.txt`), then certify them with `scripts/corpus/` (generation runs a preflight check against the certified corpus).
 2.  **Run the Pipeline:** `python -m scripts.pipelines.generate_questions.run_question_pipeline --books BOOK_3` (add `--trial` to write to `data/trial/`). See the module docstring for the full steps.
 3.  **Result:** The `data/08_generated/`is populated by the run, and `data/07_pipeline_logs/` gets its manifest, call logs and receipts. (`05_final/` is produced by the validation pipeline, not yet built.)
-

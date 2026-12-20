@@ -240,6 +240,7 @@ MANIFEST = "manifest.json"
 CALLS    = "calls.jsonl"
 RECEIPT  = "receipt.json"
 QUARANTINE = "quarantine.jsonl"
+QUESTIONS = "questions.jsonl"
 
 LLM_PASS_GEN = 'generation'
 
@@ -313,17 +314,12 @@ def build_run_artifact_path(directory: Path, run_id: str, llm_pass: str, kind: s
     Callers pass their own `llm_pass` — shared helpers must never hardcode one,
     or a pass will write over another's artifacts
 
-    Note: not used for generation's question checkpoints. Those are keyed by
-    question type and chapter — three question types run inside the single
-    generation pass — so `{run_id}_generation` does not distinguish them, and
-    they are named directly at the call site.
-
     Args:
         directory: where it lives — RUNS_DIR, MANIFESTS_DIR, OUTPUT_DIR.
         run_id: shared by every artifact of one end-to-end run.
         llm_pass: "generation", "lex_enrichment", "semantic_enrichment".
-        kind: the suffix — a constant (MANIFEST, CALLS, RECEIPT, QUARANTINE)
-            or a computed batch identity, e.g. "FR_batch0.jsonl"
+        kind: the suffix — a constant (MANIFEST, CALLS, RECEIPT, QUARANTINE,
+            QUESTIONS)
     """
     return directory / f"{run_id}_{llm_pass}_{kind}"
 
@@ -2417,7 +2413,7 @@ def generation_pass(run_id: str,
             # Extract names for metadata (since chapter_batch is a list of Paths)
             first_chap = chapter_batch[0].stem  # chapter ref in output filename and logging
             source_files=[p.name for p in chapter_batch]
-            output_file = output_dir / f"{run_id}_{config['file_prefix']}_{first_chap}.jsonl"
+            output_file = build_run_artifact_path(output_dir, run_id, LLM_PASS_GEN, QUESTIONS)
             # Call entry = record of one API call; fields common to happy + failure branches
             call_entry_ctx = {
                 'call_id' : call_id,

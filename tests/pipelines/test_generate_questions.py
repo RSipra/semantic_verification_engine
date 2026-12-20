@@ -198,6 +198,7 @@ def gen_env(tmp_path, monkeypatch, prefect_backend):  # pylint: disable=unused-a
             quarantine=read_jsonl(dirs["runs"] / f"{run_id}_generation_quarantine.jsonl"),
             questions=[q for p in sorted(dirs["output"].glob(f"{run_id}_*.jsonl"))
                        for q in read_jsonl(p)],
+            question_files=sorted(p.name for p in dirs["output"].glob(f"{run_id}_*.jsonl")),
             manifest=(json.loads(manifest_path.read_text(encoding="utf-8"))
                       if manifest_path.exists() else None),
             log_text=log_path.read_text(encoding="utf-8") if log_path.exists() else "",
@@ -243,6 +244,14 @@ def test_flow_happy_path_writes_questions_with_lineage(gen_env, fake):
     assert result.manifest["scope"]["corpus_id"] == CORPUS_ID
     assert result.manifest["scope"]["chapter_sha256"] == expected
 
+def test_flow_writes_one_questions_file_per_pass(gen_env, fake):
+    """Several calls (2 batches x 2 types) append to one file for the pass."""
+    result = gen_env.run(returns(fake.text_response(json.dumps([make_question(1),
+                                                                make_question(2)]))),
+                         chapters=4, batch_size=2, tasks=("FR_Generation", "EX_Generation"))
+    assert result.question_files == [f"{result.run_id}_generation_questions.jsonl"]
+    assert len(result.questions) == result.actuals["records_written"] == 8
+    assert {c["output_file"] for c in result.calls} == set(result.question_files)
 
 # --- call-level failures (no records came back) --------------------------------------
 CALL_LEVEL = [
