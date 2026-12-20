@@ -53,6 +53,7 @@ def orch_env(monkeypatch, prefect_backend):  # pylint: disable=unused-argument
       run(gen=..., lex=..., sem=...) -> PipelineResult   (each an outcome(), or an exception)
       calls: list of (pass name, run_id, questions received), in call order
     """
+    dirs = {}
     calls = []
 
     def fake(name, spec):
@@ -67,13 +68,15 @@ def orch_env(monkeypatch, prefect_backend):  # pylint: disable=unused-argument
     def run(gen=outcome(OK, GEN_OUT), lex=outcome(OK, LEX_OUT), sem=outcome(OK, SEM_OUT)):
         fakes = {GEN: fake(GEN, gen), LEX: fake(LEX, lex), SEM: fake(SEM, sem)}
         monkeypatch.setattr(orch, "generation_pass",
-                            lambda run_id, **_: fakes[GEN](run_id, []))
+                            lambda run_id, output_dir, **_:
+                                (dirs.__setitem__(GEN, output_dir), fakes[GEN](run_id, []))[1])
         monkeypatch.setattr(orch, "enrichment_pass",
-                            lambda run_id, dto_list, configuration, **_:
-                            fakes[configuration["llm_pass"]](run_id, dto_list))
+                            lambda run_id, dto_list, configuration, output_dir, **_:
+                                (dirs.__setitem__(configuration["llm_pass"], output_dir),
+                                 fakes[configuration["llm_pass"]](run_id, dto_list))[1])
         return orch.run_question_pipeline(run_id="test_run", target_books=[Book.BOOK_3])
 
-    return NS(run=run, calls=calls)
+    return NS(run=run, calls=calls, dirs=dirs)
 
 
 def called(env):
@@ -139,6 +142,25 @@ def test_pass_exception_reaches_the_caller(orch_env):
 
 
 # =====================================================================================
+# Where each pass writes: decided by position (last pass → output/, others → checkpoints/)
+# =====================================================================================
+def test_last_pass_writes_to_output_earlier_passes_to_checkpoints(orch_env):
+    orch_env.run()
+    assert orch_env.dirs == {GEN: orch.CHECKPOINTS_DIR, LEX: orch.CHECKPOINTS_DIR,
+                             SEM: orch.OUTPUT_DIR}
+
+
+@pytest.mark.parametrize("total", [1, 2, 3, 5])
+def test_write_dir_is_decided_by_position(total):
+    run = orch.PipelineRun(run_id="r", target_books=[], target_chapters=None,
+                           tasks_to_run=None, chapter_limit=None, batch_size=2,
+                           runs_dir=Path("runs"), checkpoints_dir=Path("checkpoints"),
+                           output_dir=Path("output"), manifests_dir=Path("manifests"))
+    dirs = [run.write_dir(i, total) for i in range(total)]
+    assert dirs == [Path("checkpoints")] * (total - 1) + [Path("output")]
+
+
+# =====================================================================================
 # The summary text (pure helper)
 # =====================================================================================
 def pass_result(name, status, n):
@@ -178,6 +200,7 @@ def main_env(monkeypatch):
     """
     calls = []
     fake_logs, fake_dirs = Path("fake/logs"), {"runs_dir": Path("fake/runs"),
+                                               "checkpoints_dir": Path("fake/checkpoints"),
                                                "output_dir": Path("fake/output"),
                                                "manifests_dir": Path("fake/manifests")}
 

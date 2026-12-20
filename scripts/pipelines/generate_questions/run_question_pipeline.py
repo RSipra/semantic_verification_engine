@@ -42,7 +42,7 @@ from core.constants import Book
 from core.models import DraftQuestion
 from core.telemetry import PassStatus
 from scripts.pipelines.generate_questions.prompts.pipeline_config import ENRICHMENT_STRATEGY
-from scripts.pipelines.generate_questions.generate_questions import (PassResult,
+from scripts.pipelines.generate_questions.generate_questions import (CHECKPOINTS_DIR, PassResult,
                                                                      generation_pass,
                                                                      RUNS_DIR, OUTPUT_DIR, MANIFESTS_DIR,
                                                                      LLM_PASS_GEN,
@@ -69,7 +69,7 @@ SEVERITY = (PassStatus.SUCCESS, PassStatus.PARTIAL, PassStatus.FAILED)
 ## Dataclasses and Helpers
 
 # shared shape of the dispatch table (standard definition for all passes)
-Step = Callable[[Sequence[DraftQuestion]], PassResult]
+Step = Callable[[Sequence[DraftQuestion], Path], PassResult]
 
 @dataclass(frozen=True)
 class PipelineRun:
@@ -78,12 +78,14 @@ class PipelineRun:
 
     Design (a dispatch table): the flow runs every pass the same way, in one loop,
     so the rule "stop when a pass returns no questions" lives in one place. That
-    needs every pass callable with the same shape, step(questions) -> PassResult,
+    needs every pass callable with the same shape, step(questions, output_dir) -> PassResult,
     but the passes take different arguments (generation: books, chapters, tasks;
     enrichment: a question list and a configuration). Each method below adapts one
     pass to the shared shape, reading this run's settings from `self`. `steps()`
     returns them in order as (name, bound method) pairs: a bound method already
-    knows its `self`, so calling `step(questions)` uses this run's id and folders.
+    knows its `self`, so calling `step(questions, output_dir)` uses this run's id and settings.
+    The output folder is passed in by the flow, not read from `self`: only
+    the flow knows a pass's position (see write_dir).
 
     Alternatives considered:
       - one dispatcher function with if/elif on the pass name: works, but picks the
@@ -109,11 +111,12 @@ class PipelineRun:
     chapter_limit: int | None
     batch_size: int
     runs_dir: Path
+    checkpoints_dir: Path
     output_dir: Path
     manifests_dir: Path
 
     # Each pass's adapter method: takes the same shape, returns a PassResult.
-    def run_generation(self, questions: Sequence[DraftQuestion]) -> PassResult:
+    def run_generation(self, questions: Sequence[DraftQuestion], output_dir: Path) -> PassResult:
         """ Run the generation pass with this run's settings. Ignores `questions`."""
         return generation_pass(run_id=self.run_id,
                                target_books=self.target_books,
@@ -122,32 +125,53 @@ class PipelineRun:
                                chapter_limit=self.chapter_limit,
                                batch_size=self.batch_size,
                                runs_dir=self.runs_dir,
-                               output_dir=self.output_dir,
+                               output_dir=output_dir,
                                manifests_dir=self.manifests_dir)
 
-    def run_lex(self, questions: Sequence[DraftQuestion]) -> PassResult:
+    def run_lex(self, questions: Sequence[DraftQuestion], output_dir: Path) -> PassResult:
         """Lexical enrichment: expects generation's DraftQuestions; returns LexDraftQuestions."""
         return enrichment_pass(run_id=self.run_id,
                                dto_list=questions,
                                configuration=LEX_CONFIG,
                                runs_dir=self.runs_dir,
-                               output_dir=self.output_dir)
+                               output_dir=output_dir)
 
-    def run_semantic(self, questions: Sequence[DraftQuestion]) -> PassResult:
+    def run_semantic(self, questions: Sequence[DraftQuestion], output_dir: Path) -> PassResult:
         """Semantic enrichment: expects lex's LexDraftQuestions (the pass rejects plain drafts);
         returns BronzeStandard / BronzeMCQ."""
         return enrichment_pass(run_id=self.run_id,
                                dto_list=questions,
                                configuration=SEMANTIC_CONFIG,
                                runs_dir=self.runs_dir,
-                               output_dir=self.output_dir)
+                               output_dir=output_dir)
 
-    # common interface for the flow's loop: each pass is a (name, step) pair, step(questions) -> PassResult
+    # common interface for the flow's loop: each pass is a (name, step) pair,
+    # step(questions, output_dir) -> PassResult
     def steps(self) -> list[tuple[str, Step]]:
-        """The passes in run order, each callable as step(questions) -> PassResult."""
+        """The passes in run order, each callable as step(questions, output_dir) -> PassResult."""
         return [(GEN_PASS_NAME, self.run_generation),
                 (LEX_PASS_NAME, self.run_lex),
                 (SEMANTIC_PASS_NAME, self.run_semantic)]
+
+    def write_dir(self, position: int, total: int) -> Path:
+        """
+        Return the folder a pass writes its questions to.
+
+        The last pass's output is the run's finished result, so it goes to output/,
+        where it waits for review and promotion. Every earlier pass is an
+        intermediate step, so it goes to checkpoints/.
+
+        The choice depends only on the pass's place in the chain (not its name),
+        so adding, removing or reordering passes needs no change here.
+
+        Args:
+            position: the pass's index in steps(), counting from 0.
+            total: the number of passes in steps().
+
+        Returns:
+            output_dir for the last pass, checkpoints_dir for every other pass.
+        """
+        return self.output_dir if position == total - 1 else self.checkpoints_dir
 
 
 @dataclass(frozen=True)
@@ -192,6 +216,7 @@ def run_question_pipeline(run_id: str,
                           chapter_limit: Optional[int] = None,
                           batch_size: int = 2,
                           runs_dir: Path = RUNS_DIR,
+                          checkpoints_dir: Path = CHECKPOINTS_DIR,
                           output_dir: Path = OUTPUT_DIR,
                           manifests_dir: Path = MANIFESTS_DIR) -> PipelineResult:
     """
@@ -209,6 +234,7 @@ def run_question_pipeline(run_id: str,
                        chapter_limit=chapter_limit,
                        batch_size=batch_size,
                        runs_dir=runs_dir,
+                       checkpoints_dir=checkpoints_dir,
                        output_dir=output_dir,
                        manifests_dir=manifests_dir)
     #   setup the flow logger
@@ -220,8 +246,8 @@ def run_question_pipeline(run_id: str,
     results = []  # collect each pass's result from each step
 
     # 2. Loop through the LLM passes in order
-    for name, step in steps:
-        result = step(questions)
+    for position, (name, step) in enumerate(steps):
+        result = step(questions,  run.write_dir(position, len(steps)))
         results.append(result)
         if not result.questions:
             logger.warning("No questions from %s: skipping the remaining passes", name)

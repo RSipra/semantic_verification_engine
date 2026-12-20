@@ -32,7 +32,6 @@ from scripts.corpus.preflight import PreflightResult
 SHA = "a" * 64
 CORPUS_ID = "0123456789abcdef"
 
-
 def make_question(n: int = 1) -> dict:
     """One parsed LLM question (LLM fields only), invented text: no corpus text in tests."""
     return {
@@ -400,20 +399,23 @@ def test_start_run_mints_id_and_attaches_file_logging(tmp_path):
 # =====================================================================================
 # Run-level helpers: resolve_run_dirs, add_generation_args, run_cli
 # =====================================================================================
-FLOW_DIR_KEYS = {"runs_dir", "output_dir", "manifests_dir"}
+FLOW_DIR_KEYS = {"runs_dir", "checkpoints_dir", "output_dir", "manifests_dir"}
 
 
 @pytest.fixture
 def fake_dirs(tmp_path, monkeypatch):
     """Point the trial and real folder constants at tmp_path. Real folders are NOT created."""
-    trial = {name: tmp_path / "trial" / name for name in ("logs", "runs", "output", "manifests")}
-    real = {name: tmp_path / "real" / name for name in ("logs", "runs", "output", "manifests")}
+    names = ("logs", "runs", "checkpoints", "output", "manifests")
+    trial = {name: tmp_path / "trial" / name for name in names}
+    real = {name: tmp_path / "real" / name for name in names}
     monkeypatch.setattr(gen.nb_cfg, "TRIAL_LOGS_DIR", trial["logs"])
     monkeypatch.setattr(gen.nb_cfg, "TRIAL_RUNS_DIR", trial["runs"])
-    monkeypatch.setattr(gen.nb_cfg, "TRIAL_GENERATED_QUESTIONS_DIR", trial["output"])
+    monkeypatch.setattr(gen.nb_cfg, "TRIAL_GENERATED_CHECKPOINTS_DIR", trial["checkpoints"])
+    monkeypatch.setattr(gen.nb_cfg, "TRIAL_GENERATED_OUTPUT_DIR", trial["output"])
     monkeypatch.setattr(gen.nb_cfg, "TRIAL_MANIFESTS_DIR", trial["manifests"])
     monkeypatch.setattr(gen, "LOGS_DIR", real["logs"])
     monkeypatch.setattr(gen, "RUNS_DIR", real["runs"])
+    monkeypatch.setattr(gen, "CHECKPOINTS_DIR", real["checkpoints"])
     monkeypatch.setattr(gen, "OUTPUT_DIR", real["output"])
     monkeypatch.setattr(gen, "MANIFESTS_DIR", real["manifests"])
     return NS(trial=trial, real=real)
@@ -425,8 +427,10 @@ def test_resolve_run_dirs_trial_creates_folders(fake_dirs):
     assert logs_dir == fake_dirs.trial["logs"]
     assert set(flow_dirs) == FLOW_DIR_KEYS              # keys match the flows' parameters
     assert flow_dirs["runs_dir"] == fake_dirs.trial["runs"]
-    assert all(d.is_dir() for d in fake_dirs.trial.values())   # all four created
-
+    assert flow_dirs["output_dir"] == fake_dirs.trial["output"]
+    assert flow_dirs["checkpoints_dir"] == fake_dirs.trial["checkpoints"]
+    missing = [name for name, d in fake_dirs.trial.items() if not d.is_dir()]
+    assert missing == []   # all five created
 
 def test_resolve_run_dirs_real_returns_existing_folders(fake_dirs):
     for d in fake_dirs.real.values():
@@ -436,12 +440,13 @@ def test_resolve_run_dirs_real_returns_existing_folders(fake_dirs):
 
     assert logs_dir == fake_dirs.real["logs"]
     assert flow_dirs == {"runs_dir": fake_dirs.real["runs"],
+                         "checkpoints_dir": fake_dirs.real["checkpoints"],
                          "output_dir": fake_dirs.real["output"],
                          "manifests_dir": fake_dirs.real["manifests"]}
 
 
 def test_resolve_run_dirs_real_missing_folder_raises_and_creates_nothing(fake_dirs):
-    for name in ("logs", "runs", "manifests"):          # "output" left missing
+    for name in ("logs", "runs", "checkpoints", "manifests"):          # "output" left missing
         fake_dirs.real[name].mkdir(parents=True)
 
     with pytest.raises(FileNotFoundError, match=re.escape(str(fake_dirs.real["output"]))):

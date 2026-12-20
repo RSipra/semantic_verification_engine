@@ -218,6 +218,7 @@ import notebook_support.notebook_config as nb_cfg
 # Main Paths
 PROMPTS_DIR = nb_cfg.PROMPTS_DIR
 OUTPUT_DIR = nb_cfg.GENERATED_QUESTIONS_DIR     # generated question dtos as jsonls
+CHECKPOINTS_DIR = nb_cfg.GENERATED_CHECKPOINTS_DIR
 CONFIG_PATH = nb_cfg.PROJECT_ROOT / 'config.env'
 
 # Reporting Paths (centralized)
@@ -225,11 +226,6 @@ PIPELINE_LOGS_ROOT = nb_cfg.PIPELINE_LOGS_ROOT  # parent dir
 MANIFESTS_DIR = nb_cfg.MANIFESTS_DIR            # run manifests (run plans before execution)
 RUNS_DIR = nb_cfg.RUNS_DIR                      # run receipts + call logs (after execution)
 LOGS_DIR = nb_cfg.LOGS_DIR                      # Prefect file-handler output
-
-# TODO(commit 3): remove. Import-time side effect: creates the real folders on every
-# import (tests, trial runs). resolve_run_dirs owns folder setup once main() uses it.
-for d in [OUTPUT_DIR, MANIFESTS_DIR, RUNS_DIR, LOGS_DIR]:
-    d.mkdir(parents=True, exist_ok=True)
 
 # ARTIFACT NAMING
 # standardized unique identifier for this question_generation script with version
@@ -495,28 +491,33 @@ def resolve_run_dirs(is_trial: bool) -> tuple[Path, dict[str, Path]]:
     Returns:
         (logs_dir, flows_dirs):
         - logs_dir: folder for the run's log file. Passed to start_run.
-        - flow_dirs: {"runs_dir", "output_dir", "manifests_dir"}. Keys match the
-          flows' parameter names, so it can be passed as **flow_dirs.
+        - flow_dirs: {"runs_dir", "checkpoints_dir", "output_dir", "manifests_dir"}.
+          Keys match the flows' parameter names, so it can be passed as **flow_dirs.
 
     Raises:
         FileNotFoundError: a real folder is missing (names the folder).
 
     Guarantees:
-        All four folders exist on return.
+        All five folders exist on return.
     """
     if is_trial:
         logs_dir = nb_cfg.TRIAL_LOGS_DIR
         runs_dir = nb_cfg.TRIAL_RUNS_DIR
-        output_dir = nb_cfg.TRIAL_GENERATED_QUESTIONS_DIR
+        checkpoints_dir = nb_cfg.TRIAL_GENERATED_CHECKPOINTS_DIR
+        output_dir = nb_cfg.TRIAL_GENERATED_OUTPUT_DIR
         manifests_dir = nb_cfg.TRIAL_MANIFESTS_DIR
 
     else:
         logs_dir = LOGS_DIR
         runs_dir = RUNS_DIR
+        checkpoints_dir = CHECKPOINTS_DIR
         output_dir = OUTPUT_DIR
         manifests_dir = MANIFESTS_DIR
 
-    flow_dirs = {"runs_dir": runs_dir, "output_dir": output_dir, "manifests_dir": manifests_dir}
+    flow_dirs = {"runs_dir": runs_dir,
+                 "checkpoints_dir": checkpoints_dir,
+                 "output_dir": output_dir,
+                 "manifests_dir": manifests_dir}
 
     # trust boundary check for pipeline: ensure the directories exist (trial dirs are
     # created if missing)
