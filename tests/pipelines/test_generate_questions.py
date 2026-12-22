@@ -25,8 +25,8 @@ from types import SimpleNamespace as NS
 import pytest
 
 from core.constants import Book
-import scripts.pipelines.generate_questions.generate_questions as gen
 from core.telemetry import FailureMode, PassStatus
+import scripts.pipelines.generate_questions.generate_questions as gen
 from scripts.corpus.preflight import PreflightResult
 
 SHA = "a" * 64
