@@ -6,9 +6,6 @@ Automated Question Generation Pipeline using PREFECT: Main Orchestrator
 This module orchestrates the end-to-end flow of generating trivia questions and enriching
 them with multiple LLM passes.
 
- This module orchestrates the end-to-end flow of generating trivia questions and enriching
- them with multiple LLM passes.
-
 RUN (from the repo root), against a dedicated Prefect server:
     1. Terminal 1, leave running:   prefect server start        (UI: http://127.0.0.1:4200)
     2. Terminal 2, this session:    export PREFECT_API_URL=http://127.0.0.1:4200/api
@@ -24,6 +21,11 @@ EXIT CODES (also shown by --help; defined in generate_questions.EXIT_CODES_HELP)
     0 SUCCESS · 1 crash · 2 bad arguments · 3 PARTIAL · 4 FAILED · 130 Ctrl+C
     Anything but 0 means "stop and look": PARTIAL and FAILED wait for a person
     (move to validation, halt, or re-run).
+
+OUTPUT: each pass writes one file per run; the last pass to data/08_generated/output/,
+    earlier passes to checkpoints/ (decided by position, see PipelineRun.write_dir). A
+    person promotes a reviewed run into bronze/ with scripts/pipelines/promote_bronze.py.
+    Layout and policy: data/README.md.
 
 MODES (TODO later): generation-only / enrichment-only become slices of steps();
     a slice starting mid-chain needs its first input loaded from a previous run's files.

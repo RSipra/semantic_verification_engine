@@ -590,6 +590,10 @@ data/08_generated/
 9. The promotion decision is documented in a run review (docs/run_reviews/): reasoning, losses by cause, re-runs required. One review per book run and its re-runs.
 10. Each promotions.jsonl line carries a review field: the path of the review that justified it.
 
+**Built (2026-12-21):** items 1–4, 9 and 10 (commits f73f2044, a1163e4c, 30d3677c; folders and Book 3 v1 moved in baf009db). The script is `scripts/pipelines/promote_bronze.py`: besides the four checks it refuses more than one output file, a missing review or manifest, and records the run status (worst of all the run's receipts) and the final pass in the ledger; `--dry-run` runs the checks without moving anything. Item 8 stays deferred.
+
+**Supersession (decided 2026-12-18):** `bronze/` holds the current version only. A full re-run of the same scope replaces the original (the old run moves to `superseded/` and gets a retire line in the ledger); a partial re-run is added alongside. `superseded/` is a holding area, deleted once the successor is promoted and compared (DVC history keeps it). Run records in `07_pipeline_logs/` are never moved. Policy: `data/README.md`. The retire step is manual until it is first needed (`--supersedes` not built).
+
 Why a folder, not one appended file: a crash mid-append would damage the file holding every run, removing a run would mean rewriting it, and DVC would store a full copy on each append.
 
 ### B · Adding a pass
@@ -621,7 +625,7 @@ The source split (legacy vs synthetic) is a difference in **behaviour** (which c
 ### Actions
 
 - [X] **C · Models refactor** (before Books 4 and 7): items 1–6 and 8; tests (existing suites pass after the rename; one test that a legacy-shaped `DraftQuestion` reaches the Bronze class). Done 2026-12-17, see Built above
-- [ ] **A · Output and staging** (before Books 4 and 7): one file per pass per run; folders by position; `promote_run.py` with tests on invented data
+- [X] **A · Output and staging** (before Books 4 and 7): one file per pass per run; folders by position; `promote_run.py` with tests on invented data. Done 2026-12-21, see Built above
 - [ ] ~~Migrate Book 3~~ dropped (2026-12-17): Book 3 is re-run in full on the new layout instead (run review 2026-12-11, Decision); the first run stays as the baseline and is not promoted
 - [ ] **Promote** the Book 3 re-run; then Books 4 and 7 as they are run
 - [ ] **Docs:** design doc (P2 data lifecycle table, Figure 5, invariants) with #2; ADR for staging and promotion, or fold into the validation ADR

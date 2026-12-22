@@ -155,7 +155,8 @@
   - Its remaining doc actions: amend ADR-P2-011 (still places schema enforcement at the Silver entrance); design doc — invariant "every route into Bronze runs the structural gate", Figure 5, and the Bronze row of the data-tier table ("Raw / Ingestion & Schema Check" is pre-decision)
   - Check whether records carry `data_tier = bronze`, and whether the field is updated as records move tiers (pending doc, amendments)
 - [X] **Models refactor** (pending design change #9 C): one Bronze class per format with source-neutral names (delete `LegacyStandard` / `LegacyMCQ`), `VALIDATION_REGISTRY` without the source level, rename `BaseQuestion`, enforce or reword `llm_predicted_category` / `llm_predicted_difficulty`; reject empty strings in `DraftQuestion` (#9 C item 8); tests. Confirm Book 3 records hold no class names first. Done 17 Dec: `BronzeStandard` / `BronzeMCQ`, `EnrichedQuestion`; category and difficulty enforced; blank core fields rejected; new `tests/core/test_models.py` and `test_enforce_schema.py`
-- [ ] **Output and staging** (#9 A): one file per pass per run; `checkpoints/` · `output/` · `bronze/` with the last pass chosen by position in `steps()`; `promote_run.py` (4 checks, move, `promotions.jsonl`) with tests on invented data
+- [X] **Output and staging** (#9 A): one file per pass per run; `checkpoints/` · `output/` · `bronze/` with the last pass chosen by position in `steps()`; `promote_run.py` (4 checks, move, `promotions.jsonl`) with tests on invented data. Done 21 Dec: `scripts/pipelines/promote_bronze.py` (8 checks, dry run, run status in the ledger); policy in `data/README.md`; Book 3 v1 in `superseded/`
+- [ ] **Run-level receipt** from the orchestrator: run status, passes, questions ready, skipped (the end-of-run summary, which is only logged today). `promote_bronze` would then read the run status from it instead of combining the per-pass receipts (see its TODO)
 - [ ] ~~Migrate Book 3~~ dropped (17 Dec): the full v2 re-run writes straight into the new layout
 - [ ] **Books 4 and 7: preconditions**
   - Certified corpus covers BOOK_4 and BOOK_7 (preflight only passes certified chapters); certify them first if not
@@ -253,6 +254,7 @@
 - [ ] Orphans in `requirements-dev.txt`: h2, aiohttp-retry, nltk, hf_transfer
 - [ ] Dockerfile: drop obsolete `HF_HUB_ENABLE_HF_TRANSFER=1` from the model-download step; simplify `pip install torch torch==X` to `torch==X`
 - [ ] Legacy headers on `docs/archive/` and `scripts/research/` files still importing the old SDK
+- [ ] Commit scopes: `pipeline` (singular) from Dec 2026; earlier commits use `pipelines`. Keep `pipeline` going forward
 - [ ] **Code style: Ruff format** in `pyproject.toml` (double quotes by default, single quotes when the string contains `"`). One-off reformat in its own commit; add that commit to `.git-blame-ignore-revs` so `git blame` skips it
 ---
 

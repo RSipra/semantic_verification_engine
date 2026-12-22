@@ -15,7 +15,9 @@ can be checked later and compared across runs.
 
 - After every **real run** (`run` prefix), before its output is promoted to Bronze.
 - **One review per book run and its re-runs.** Re-runs exist to fill the book run's gaps, so
-  they are appended to its review as sections, not given files of their own.
+  they are appended to its review as sections, not given files of their own. A **full re-run**
+  that replaces a book run is a new book run: it gets its own review, which compares it with
+  the run it replaces.
 - **Not for trial runs** (`test` prefix). Trials feed experiments (the experiments log), not
   the dataset.
 
@@ -26,8 +28,27 @@ can be checked later and compared across runs.
 | Manifest, call log, receipt (`data/07_pipeline_logs/`) | What the run did: calls, tokens, losses by cause | The pipeline |
 | Quarantine file (local only) | Each loss with its raw response | The pipeline |
 | **Run review** (here) | What the losses mean, the decision, the follow-up | A person |
-| `bronze/promotions.jsonl` (pending design change #9) | That the decision was carried out; each line names its review | The promotion script |
+| `bronze/promotions.jsonl` | That the decision was carried out; each line names its review | `scripts/pipelines/promote_bronze.py` |
 | Engineering backlog | The follow-up work | A person |
+
+## After the review: promote
+
+Once the review accepts a run, promote it into Bronze (folder layout and policy:
+[data/README.md](../../data/README.md)):
+
+```bash
+# 1. check first: runs every check, prints the ledger line, moves nothing
+python -m scripts.pipelines.promote_bronze <run_id> --dry-run \
+  --reason "one line: why this run goes in" --review docs/run_reviews/<file>.md
+# 2. promote (same command without --dry-run)
+python -m scripts.pipelines.promote_bronze <run_id> \
+  --reason "one line: why this run goes in" --review docs/run_reviews/<file>.md
+# 3. version the dataset (dvc push before git push)
+dvc add data/08_generated && git add data/08_generated.dvc
+```
+
+A refusal (exit 1) changes nothing and says why. If the run replaces an earlier promoted
+run, move the old one to `superseded/` and record it in the ledger by hand (see the policy).
 
 ## Rules
 
