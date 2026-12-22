@@ -455,6 +455,12 @@ def test_resolve_run_dirs_real_missing_folder_raises_and_creates_nothing(fake_di
     assert not fake_dirs.real["output"].exists()        # fail fast: not created behind your back
 
 
+def test_real_folder_constants_point_into_08_generated_subfolders():
+    """The fake_dirs fixture replaces these constants, so the real values need their own check."""
+    assert gen.OUTPUT_DIR == gen.nb_cfg.GENERATED_OUTPUT_DIR
+    assert gen.CHECKPOINTS_DIR == gen.nb_cfg.GENERATED_CHECKPOINTS_DIR
+    assert gen.OUTPUT_DIR.parent == gen.CHECKPOINTS_DIR.parent == gen.nb_cfg.GENERATED_QUESTIONS_DIR
+
 def make_parser():
     parser = argparse.ArgumentParser()
     gen.add_generation_args(parser)

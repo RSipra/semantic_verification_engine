@@ -217,8 +217,8 @@ import notebook_support.notebook_config as nb_cfg
 
 # Main Paths
 PROMPTS_DIR = nb_cfg.PROMPTS_DIR
-OUTPUT_DIR = nb_cfg.GENERATED_QUESTIONS_DIR     # generated question dtos as jsonls
-CHECKPOINTS_DIR = nb_cfg.GENERATED_CHECKPOINTS_DIR
+OUTPUT_DIR = nb_cfg.GENERATED_OUTPUT_DIR     # final pass's questions: finished, waiting for review
+CHECKPOINTS_DIR = nb_cfg.GENERATED_CHECKPOINTS_DIR  # earlier passes' questions: never moved
 CONFIG_PATH = nb_cfg.PROJECT_ROOT / 'config.env'
 
 # Reporting Paths (centralized)
