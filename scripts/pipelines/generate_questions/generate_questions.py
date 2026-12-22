@@ -867,6 +867,9 @@ def save_run_manifest(run_id: str, pipeline_id: str, active_strategy: list,
             "total_chapters": len(chapters),
             "chapter_files": [p.name for p in chapters],
             "chapter_sha256": chapter_sha256,
+            # transformations applied to source text before adding to prompt
+            # (see SOURCE_TEXT_TRANSFORMS)
+            "source_text_transforms": [t.__name__ for t in SOURCE_TEXT_TRANSFORMS],
         },
         "strategy": formatted_strategy
     }
@@ -1006,6 +1009,17 @@ def curl_double_quotes(text: str) -> str:
     return text.replace(STRAIGHT_QUOTE, CURLY_CLOSE_QUOTE)
 
 
+# To deal with parsing error (unescaped quotation marks in quotes) - we replaced them with
+# curly quotes (treated as str). This introduced a minor discrepancy between the source text
+# and the model prompt. For reproducibility in future, the run manifest will record these
+# transformations.
+
+# Sequence of transformations applied to each chapter's prompt copy only.
+# `prepare_prompt` applies them and the run `manifest` records their names using
+# this tuple.
+SOURCE_TEXT_TRANSFORMS: tuple[Callable[[str], str], ...] = (curl_double_quotes,)
+
+
 # helper for straighten_record_quotes
 def straighten_double_quotes(text:str) -> str:
     """
@@ -1106,9 +1120,11 @@ def prepare_prompt(chapter_path: List[Path], prompt_path:Path) -> str:
         # Prevent silent failure (empty source files)
         if not text_content or text_content.isspace():
             raise ValueError(f"Source file is empty or contains only whitespace: {path}")
-        # add chapter to source_text list (also convert straight quotes to curly ones to avoid
-        # errors in parsing llm response into json when writing to file later)
-        source_texts.append(curl_double_quotes(text_content))
+        # add chapter to source_text list (also apply text transformations (e.g. straight to
+        # curly quotes) to avoid errors in parsing llm response into json)
+        for transform in SOURCE_TEXT_TRANSFORMS:
+            text_content = transform(text_content)
+        source_texts.append(text_content)
         # extract the ref. from the chapter file name -> standardized as "Bookname_chapter_number"
         source_info.append(path.stem.replace("_", " ").title())
 

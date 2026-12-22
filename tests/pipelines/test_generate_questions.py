@@ -237,6 +237,7 @@ def test_flow_happy_path_writes_questions_with_lineage(gen_env, fake):
     assert len(result.questions) == 2
     expected = {"prisoner_of_azkaban_chapter_01.txt": SHA,
                 "prisoner_of_azkaban_chapter_02.txt": SHA}
+    assert result.manifest["scope"]["source_text_transforms"] == ["curl_double_quotes"]
     for q in result.questions:
         assert q["corpus_id"] == CORPUS_ID
         assert q["source_chapter_sha256"] == expected      # the call's whole batch
