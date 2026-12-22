@@ -1,0 +1,64 @@
+{
+  "pipeline_id": "pipe_q_gen_v00",
+  "run_id": "run20261221_7686d4d2",
+  "llm_pass": "generation",
+  "status": "SUCCESS",
+  "timestamp_end": "2026-12-22T01:32:24.257372+00:00",
+  "calls_file": "run20261221_7686d4d2_generation_calls.jsonl",
+  "actuals": {
+    "api_calls": 33,
+    "strategies_run": [
+      "EX",
+      "FR",
+      "MCQ"
+    ],
+    "models_used": [
+      "gemini-3.1-flash-lite"
+    ],
+    "chapters_processed": 66,
+    "tokens": {
+      "1_input_template": 41327,
+      "2_input_payload": 512331,
+      "3_input_cached_actual": 0,
+      "4_output_candidates": 29493,
+      "5_total_tokens": 583151,
+      "6_thinking_actual": 0,
+      "7_other_processing": 0,
+      "8_tool_use_prompt": 0
+    },
+    "quarantined": {},
+    "failed_calls": {},
+    "calls_failed": 0,
+    "all_rejected_calls": 0,
+    "by_question_type": {
+      "EX": {
+        "calls": 11,
+        "written": 51,
+        "rejected": 0,
+        "generated": 51
+      },
+      "MCQ": {
+        "calls": 11,
+        "written": 55,
+        "rejected": 0,
+        "generated": 55
+      },
+      "FR": {
+        "calls": 11,
+        "written": 56,
+        "rejected": 0,
+        "generated": 56
+      }
+    },
+    "calls_needing_attention": [],
+    "records_generated": 162,
+    "records_sent": null,
+    "records_written": 162,
+    "records_rejected": 0,
+    "batch_loss_count": null,
+    "batch_loss_by_cause": null,
+    "record_accounting_consistent": true,
+    "rejection_rate": 0.0,
+    "strategy_stops": {}
+  }
+}
