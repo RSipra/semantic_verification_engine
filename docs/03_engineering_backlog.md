@@ -38,6 +38,7 @@
 - [ ] Add session analytics reporting
 - [ ] Add JSONL/structured persistence layer for SessionReport / SessionAggregates
 - [ ] **Integrate warmup health signal into the controller** — startup already collects `WarmupSignals` (health: OK / DEGRADED / FAILED); nothing acts on it yet
+- [ ] **Run-level receipt** from the orchestrator: run status, passes, questions ready, skipped (the end-of-run summary, which is only logged today). `promote_bronze` would then read the run status from it instead of combining the per-pass receipts (see its TODO)
   - Decide how the LLM entry fits `system_signals` (other components use `status`; the LLM entry is the full record with `health`)
 - [ ] **Controller observability design** — what the controller consumes, per-call vs per-attempt events for the judge cascade, whether a successful fallback counts as DEGRADED, where events go
 - [ ] Then generalize `WarmupSignals` → `LLMCallSignals` (event_type: warmup | judge) reusing `_classify_error` (deferred by design; see NOTE in `llm_service`)
@@ -141,8 +142,8 @@
   - [X] The 2 unparseable responses: 1 confirmed (unescaped speech marks in `source_quote`), 1 unknown (error in the truncated part); the same cause confirmed in an FR trial
   - [X] The 1 rejected record: the model left out `question`
   - [X] Prompt openings: why 0 cached (Performance item, "Gemini implicit caching")
-  - [ ] Per-chapter coverage by question type (Observability item, "Per-chapter coverage"), in the review notebook
-  - [ ] Quick quality read of hints and explanations (spoilers, false claims) before generating more books
+  - [ ] Per-chapter coverage by question type (Observability item, "Per-chapter coverage"), in the review notebook — on Book 3 v2's output, in its review (v1 is superseded)
+  - [ ] Quick quality read of hints and explanations (spoilers, false claims) before generating more books — on Book 3 v2's output, in its review (v1 is superseded)
 - [X] **Quarantine stores the full raw response** (run review finding 3): drop the first/last 1,000-character truncation; `max_output_tokens` already caps the size. `raw_record_truncated` defaults to `False`, with a note that `True` appears only in older entries; a test that a long response is stored in full
 - [X] **Fix the prompts' JSON examples** (finding 4): new prompt versions per type (FR, MCQ; check EX). Decide whether examples keep book quotes or switch to invented ones
 - [X] **Structured output** (findings 1, 2, 5; E3): lean output models (only the fields the LLM writes: `question_type`, `llm_predicted_category`, `llm_predicted_difficulty`, `question`, `answer`, `source_reference`, `source_quote`, plus `mcq_options`), sent as `response_schema` when a strategy sets `json_response_schema`; drift-guard test that every output field exists on `DraftQuestion`. Rejecting empty strings in `DraftQuestion` (a schema guarantees presence, not content) was not built then: moved to the models refactor (built 17 Dec). Replaces the tracer-era schemas in `pipeline_config.py`
@@ -150,14 +151,9 @@
 - [X] **Curly quotes in transit + truncation guard** (trial finding: with the schema, a straight `"` in dialogue silently truncated `source_quote`): `curl_double_quotes` on the prompt copy in `prepare_prompt` (corpus on disk unchanged); `straighten_record_quotes` right after the generation parse; a round-trip test links the pair. A `source_quote` ending in `,` or `:` is quarantined as `truncated_quote`. Trial: 0/18 calls unparseable, 0/91 records lost (run review, Follow-up)
 - [ ] **Manifest records the prompt-build text transform** (follow-up to curly quotes in transit): the model now sees each chapter with curly double quotes, not the corpus file's exact text. Record the transform in the run manifest (e.g. `source_text_transforms: ["curl_double_quotes"]`) so a run states what the model saw; test that the manifest carries it
 - [ ] **Re-run Book 3 in full (v2)** on the adopted setup, after the output and staging change (replaces the two gap re-runs and the Book 3 migration, decided 17 Dec; run review, Decision): `--books BOOK_3`. v1 (`run20261211_6887f760`) is not promoted and stays the baseline. Then promote v2, `dvc add data/08_generated` and `dvc push`
-- [ ] **Drift check** — milestone trigger (`docs/README.md`, Drift check), run after the book run to use a quiet API window: `python scripts/dev/adr_drift_scope.py f69c64a` for the scope, compare, fix or schedule, add a row to the drift-check log. Include:
-  - **Pending design change #2 (structural gate at the producer):** implemented in code. The semantic pass builds `SyntheticStandard` / `SyntheticMCQ` (the classes `core/models.py` labels the Bronze gate) through `output_dto`, with failures quarantined; the book run passed 147/147. Mark it implemented in `04_pending_design_changes.md` with the date and evidence
-  - Its remaining doc actions: amend ADR-P2-011 (still places schema enforcement at the Silver entrance); design doc — invariant "every route into Bronze runs the structural gate", Figure 5, and the Bronze row of the data-tier table ("Raw / Ingestion & Schema Check" is pre-decision)
-  - Check whether records carry `data_tier = bronze`, and whether the field is updated as records move tiers (pending doc, amendments)
 - [X] **Models refactor** (pending design change #9 C): one Bronze class per format with source-neutral names (delete `LegacyStandard` / `LegacyMCQ`), `VALIDATION_REGISTRY` without the source level, rename `BaseQuestion`, enforce or reword `llm_predicted_category` / `llm_predicted_difficulty`; reject empty strings in `DraftQuestion` (#9 C item 8); tests. Confirm Book 3 records hold no class names first. Done 17 Dec: `BronzeStandard` / `BronzeMCQ`, `EnrichedQuestion`; category and difficulty enforced; blank core fields rejected; new `tests/core/test_models.py` and `test_enforce_schema.py`
 - [X] **Output and staging** (#9 A): one file per pass per run; `checkpoints/` · `output/` · `bronze/` with the last pass chosen by position in `steps()`; `promote_run.py` (4 checks, move, `promotions.jsonl`) with tests on invented data. Done 21 Dec: `scripts/pipelines/promote_bronze.py` (8 checks, dry run, run status in the ledger); policy in `data/README.md`; Book 3 v1 in `superseded/`
-- [ ] **Run-level receipt** from the orchestrator: run status, passes, questions ready, skipped (the end-of-run summary, which is only logged today). `promote_bronze` would then read the run status from it instead of combining the per-pass receipts (see its TODO)
-- [ ] ~~Migrate Book 3~~ dropped (17 Dec): the full v2 re-run writes straight into the new layout
+- [X] ~~Migrate Book 3~~ dropped (17 Dec): the full v2 re-run writes straight into the new layout
 - [ ] **Books 4 and 7: preconditions**
   - Certified corpus covers BOOK_4 and BOOK_7 (preflight only passes certified chapters); certify them first if not
   - A `--trial --limit 2` per book against the dedicated server
@@ -165,6 +161,13 @@
   - Run one book per run (`--books BOOK_4`, then `--books BOOK_7`)
 - Decision (revised 15 Dec, run review 2026-12-11): the review found a systematic parse-failure cause, so Books 4 and 7 run **after** the structured-output trial, on whichever setup it selects. Book 3 is the baseline; Books 4 and 7 give the rates under the new setup
 - [X] **Ctrl+C → exit 130 under the dedicated server** — recheck on a trial run (under the temporary server it exits 1, see the server item)
+
+### After the book runs
+Not blocking Books 4 and 7; do these once the book runs are in.
+- [ ] **Drift check** — milestone trigger (`docs/README.md`, Drift check), run after the book run to use a quiet API window: `python scripts/dev/adr_drift_scope.py f69c64a` for the scope, compare, fix or schedule, add a row to the drift-check log. Include:
+  - **Pending design change #2 (structural gate at the producer):** implemented in code. The semantic pass builds `BronzeStandard` / `BronzeMCQ` (the classes `core/models.py` labels the Bronze gate) through `output_dto`, with failures quarantined; the book run passed 147/147. Mark it implemented in `04_pending_design_changes.md` with the date and evidence
+  - Its remaining doc actions: amend ADR-P2-011 (still places schema enforcement at the Silver entrance); design doc — invariant "every route into Bronze runs the structural gate", Figure 5, and the Bronze row of the data-tier table ("Raw / Ingestion & Schema Check" is pre-decision)
+  - Check whether records carry `data_tier = bronze`, and whether the field is updated as records move tiers (pending doc, amendments)
 
 ### Open decisions
 - [ ] **Quote by reference (sentence ids)**: trigger: quote parse failures or truncated quotes continue after the curly-quote change. The model cites numbered chapter sentences; code fills `source_quote` from the chapter, so quotes are verbatim by construction (no escaping, no splicing). Large change: prompts, sentence splitter, schema, tests
