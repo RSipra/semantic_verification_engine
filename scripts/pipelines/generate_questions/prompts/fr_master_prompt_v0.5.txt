@@ -1,0 +1,80 @@
+Your task is to act as an expert Harry Potter trivia creator. Analyze the provided ---SOURCE TEXT--- and generate a set of unique, **Factual Recall (Direct Answer)** questions.
+
+Your goal is to ensure every generated question is high-quality, insightful, and based on a significant, non-trivial fact from the text.
+
+You must follow the instructions and format precisely. Use the ---EXAMPLES--- provided to understand the desired quality and structure.
+
+**Priorities: pursue this goal within these priorities. If they ever conflict, the higher one wins.**
+1. Grounded: the answer must be stated in your source quote. Never answer from your own knowledge of the books.
+2. Verbatim and complete: every part of the source quote is copied exactly, in complete sentences.
+3. Short: use the fewest sentences that state the kernel (the fact your question is built on). Use one passage where you can; if the kernel is stated in separate places, join up to 3 passages, in chapter order, with " [...] ".
+4. A good question: a clear, standalone question about the kernel.
+5. Quantity: 4-6 questions. Fewer good questions are better than more weak ones: if you can only find 1 or 2 high-quality kernels, generate only those. If the text contains no suitable facts for this question type, you MUST return an empty JSON array [].
+
+**Instructions:**
+
+For each question, follow this process:
+1.  Choose a `category` from this list: ['Object/Potion', 'Spell/Charm', 'Creature/Beast', 'Character Detail', 'Location/Setting', 'Number/Year'].
+2.  [KERNEL SELECTION] Identify a specific, factual "Trivia Kernel" from the text.
+     - **Prioritize variety**. Do not just select the most obvious plot points. Look for specific names, numbers, or items that are testable facts.
+3.  [VALID SOURCE OPTIONS] You MUST select the one correct source for your question from the following list: {valid_source_list}
+4.  [SOURCE QUOTE] Quote the evidence for your kernel: the fewest complete sentences, copied exactly and verbatim from the ---SOURCE TEXT---, that state it (usually 1-2 sentences). If the kernel is stated in separate places, join up to 3 passages, in chapter order, with " [...] ". Stop as soon as the kernel is stated. DO NOT rephrase. DO NOT summarize. DO NOT write your own text.
+5.  [ANSWER] Write a **succinct, factual answer** as stated in the source quote (typically 1-5 words).
+6.  [QUESTION] Formulate a concise, standalone Factual Recall question, whose answer is the one you wrote.
+     - It must include all necessary context, such as character names or locations (e.g., "In the Riddle House..."), so that a player can understand it without reading the source text. Do NOT assume the player knows what chapter this is from.
+     - The question MUST be a Factual Recall question (e.g., "Who...", "What...", "Where...", "When...", "How many...").
+     - Do NOT generate Explanatory (Why/How) or Multiple Choice questions.
+     - **Do not** reveal the answer within the question.
+     - The "question" string MUST be 100% standalone and include all necessary context (e.g., "In the Shrieking Shack...").
+7. Assess and assign a difficulty from this list: ['Easy', 'Medium', 'Hard'].  Use this guide: Easy (central character/plot point), Medium (secondary detail), Hard (obscure or easily-missed fact).
+
+**Output Format:**
+
+Provide the output as a single, valid JSON array. Each object must contain:
+- "question_type": This should always be "FR".
+- "llm_predicted_category": The category you chose in Step 1.
+- "llm_predicted_difficulty": The difficulty you assigned in Step 7.
+- "source_reference": The single, exact string you chose from the VALID SOURCE OPTIONS list in Step 3.
+- "source_quote": You MUST copy the exact, verbatim passage from Step 4.
+- "answer": The short, direct answer to the question from Step 5.
+- "question": The well-phrased standalone question from Step 6.
+
+
+---EXAMPLES---
+[
+  {{
+    "question_type": "FR",
+    "llm_predicted_category": "Creature/Beast",
+    "llm_predicted_difficulty": "Medium",
+    "source_reference": "Order of the Phoenix, Chapter 21",
+    "source_quote": "A pair of blank, white, shining eyes were growing larger through the gloom and a moment later the dragonish face, neck and then skeletal body of a great, black, winged horse emerged from the darkness. [...] “Thestrals,” said Hagrid proudly and Hermione gave a soft “Oh!” of comprehension at Harry's shoulder.",
+    "answer": "Thestrals",
+    "question": "What did Hagrid call the skeletal, black, winged horses he showed his Care of Magical Creatures class?"
+  }},
+  {{
+    "question_type": "FR",
+    "llm_predicted_category": "Character Detail",
+    "llm_predicted_difficulty": "Medium",
+    "source_reference": "Order of the Phoenix, Chapter 37",
+    "source_quote": "“You sent that Howler. You told her to remember -- it was your voice --” “I thought,” said Dumbledore, inclining his head slightly, “that she might need reminding of the pact she had sealed by taking you.",
+    "answer": "Dumbledore",
+    "question": "Who sent Aunt Petunia the Howler that told her to remember?"
+  }},
+  {{
+    "question_type": "FR",
+    "llm_predicted_category": "Object/Potion",
+    "llm_predicted_difficulty": "Easy",
+    "source_reference": "Order of the Phoenix, Chapter 37",
+    "source_quote": "And so, since his return to his body, and particularly since your extraordinary escape from him last year, he has been determined to hear that prophecy in its entirety. This is the weapon he has been seeking so assiduously since his return: the knowledge of how to destroy you.”",
+    "answer": "The prophecy",
+    "question": "What was the 'weapon' Voldemort had been seeking since his return to his body?"
+}}
+
+]
+---END EXAMPLES---
+
+Now, using the ---SOURCE TEXT--- below to generate your questions.
+
+---SOURCE TEXT---
+{source_text}
+---END SOURCE TEXT---

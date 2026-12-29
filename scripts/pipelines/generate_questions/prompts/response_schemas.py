@@ -26,7 +26,6 @@ class GenStdResponse(BaseModel):
     llm_predicted_difficulty: str
     # Quote > question and answer. The prompts' output format still lists the old
     # order; the schema decides at decoding.
-    # TODO: align the output format and examples in the next prompt versions.
     source_reference: str
     source_quote: str
     answer: str
