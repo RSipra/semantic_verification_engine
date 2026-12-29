@@ -37,6 +37,14 @@ def test_mcq_schema_adds_only_mcq_options():
     assert set(GenMcqResponse.model_fields) - set(GenStdResponse.model_fields) == {"mcq_options"}
 
 
+@pytest.mark.parametrize("schema", [GenStdResponse, GenMcqResponse])
+def test_evidence_then_answer_then_question(schema):          # <- new
+    # The model writes fields in schema order: quote first, then the answer drawn
+    # from it, then the question that leads to that answer.
+    fields = list(schema.model_fields)
+    assert fields.index("source_quote") < fields.index("answer") < fields.index("question")
+
+
 # --- config: which strategy sends which schema ----------------------------------------
 EXPECTED = {"EX": GenStdResponse, "FR": GenStdResponse, "MCQ": GenMcqResponse}
 
