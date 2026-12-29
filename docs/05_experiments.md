@@ -621,7 +621,7 @@ the result here and record any resulting decision as an ADR or a pending design 
     count held. FR/MCQ grounding is the remaining problem: the model rarely splices
     when the name sits apart from the description.
 - **Next (after round 2):**
-  1. FR v0.6 / MCQ v1.4: when the answer is a name, the quote must contain it (splice
+  1. *(Done: round 3 below.)* FR v0.6 / MCQ v1.4: when the answer is a name, the quote must contain it (splice
      in the line that names it); the same for a speaker. Same trial set; compare FR/MCQ
      grounding, splice share and count.
   2. Then a deterministic answer-in-quote check (name variants allowed) that flags
@@ -630,7 +630,39 @@ the result here and record any resulting decision as an ADR or a pending design 
   3. Truncation guard: also flag a quote, or a spliced part, that doesn't end as a
      sentence.
   4. Oversized-quote guard still needed: 0 in 87 doesn't prove the fix.
-- **Status:** running (Dec 29, 2026): round 2 meets the EX rule; FR/MCQ grounding next
+- **Round 3: a name rule for FR and MCQ (Dec 29, 2026)**
+  - *Method:* FR v0.6, MCQ v1.4 (commit `30f03b3c`, made after the run from the same files):
+    the quote step adds that a name answer must appear in the quote (splice in the line that
+    names it) and that a speaker answer must be named in it. EX unchanged (v0.3). Same chapters
+    and settings.
+  - *Run:* `test20261229_7e815379` (87 questions: EX 28, FR 29, MCQ 30; 0 rejected).
+    Versions stamped correctly; a test now checks each `prompt_id` against its file name.
+  - *Result:*
+    - FR/MCQ answers not grounded (by reading): 9/59 (15%; round 2 11/60). Word for
+      word in the quote: 48/59 (round 2 46/60).
+    - Splices: 16 (round 2: 11). Two FR cases are now grounded by splicing in the line
+      that names the answer; others splice two lines that still don't name it.
+    - The same facts fail again: four of round 2's (a charm, a potion, an object, a
+      creature's definition), one quoted from its aftermath, and one speaker case.
+    - Every failing name appears in its chapter (1 to 23 times), so each kernel could
+      have been grounded: the model doesn't follow the rule, rather than being unable to.
+    - EX major: 3/28 (11%); rounds 2 and 3 together 4/55 (7%). Two EX questions are not
+      Why/How.
+    - MCQ answer position: the first option 15/30 (round 2 favoured the second, 14/30).
+    - The same passage is cut mid-sentence again, in FR and MCQ.
+  - *Reading:* the name rule has a small effect and leaves the same failures, so prompt
+    changes have reached a plateau for FR/MCQ grounding. A deterministic check is the
+    next lever.
+- **Next (after round 3):**
+  1. Deterministic answer-in-quote check: a dev script over rounds 2 and 3 first, then
+     a flag at generation. Passes if the whole answer, or a distinctive word from it
+     (not a generic word such as Professor, Potion, Charm or Map), is in the quote.
+  2. Shuffle `mcq_options` in code after parsing: the answer's position is skewed in
+     both rounds, toward a different option each time.
+  3. Later, if flags stay common: extend the quote in code to the nearest sentence that
+     names the answer, alongside E2's snapping.
+- **Status:** running (Dec 29, 2026): rounds 2 and 3 meet the EX rule; FR/MCQ grounding
+  has plateaued with prompt changes; deterministic check next
 
 ## Candidates to move here from the backlog
 
