@@ -56,8 +56,8 @@ GENERATION_STRATEGY =[
     {
         "task_name": "MCQ_Generation",
         "model_name": MODEL,
-        "prompt_id": "MCQ_v1.3",
-        "prompt_file": nb_cfg.PROMPTS_DIR / "mcq_master_prompt_v1.3.txt",
+        "prompt_id": "MCQ_v1.4",
+        "prompt_file": nb_cfg.PROMPTS_DIR / "mcq_master_prompt_v1.4.txt",
         "file_prefix": "MCQ",
         "json_response_schema": list[GenMcqResponse],  # standardized schema
         "rate_limit_delay": 10,  # conservative spacing for the model's free-tier RPM limit
@@ -68,8 +68,8 @@ GENERATION_STRATEGY =[
     {
         "task_name": "FR_Generation",
         "model_name": MODEL,
-        "prompt_id": "FR_v0.5",
-        "prompt_file": nb_cfg.PROMPTS_DIR / "fr_master_prompt_v0.5.txt",
+        "prompt_id": "FR_v0.6",
+        "prompt_file": nb_cfg.PROMPTS_DIR / "fr_master_prompt_v0.6.txt",
         "file_prefix": "FR",
         "json_response_schema": list[GenStdResponse],
         "rate_limit_delay":  10,  # conservative spacing for the model's free-tier RPM limit
