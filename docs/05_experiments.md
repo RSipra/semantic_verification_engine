@@ -547,8 +547,8 @@ the result here and record any resulting decision as an ADR or a pending design 
   model quotes before any kernel is written (no thinking tokens), and nothing bounds
   the quote's length. Once copying starts, the next word of the chapter is always the
   likeliest token.
-- **Next:**
-  1. Align the prompts with the schema (EX v0.3, FR v0.5, MCQ v1.3): procedure order
+- **Next (after round 1):**
+  1. *(Done: round 2 below.)* Align the prompts with the schema (EX v0.3, FR v0.5, MCQ v1.3): procedure order
      kernel → quote → answer → question; quote bounded to the 1–3 consecutive sentences
      that state the kernel; output format and examples reordered. Same trial set; compare
      quote lengths, runaways, question–answer mismatches and EX major.
@@ -579,7 +579,58 @@ the result here and record any resulting decision as an ADR or a pending design 
   Backlog: validation judge, grounding wording (pending the aligned-prompt trial).
 - **Splice marker:** ` [...] ` confirmed absent from the corpus (2026-12-29), so every
   occurrence in an output came from the model.
-- **Status:** running (Dec 28, 2026): schema order meets the rule; prompt alignment next
+- **Round 2: prompts aligned with the schema (Dec 29, 2026)**
+  - *Method:* EX v0.3, FR v0.5, MCQ v1.3 (commit `d58c8e54`): goals no longer
+    ranked; a ranked priority list (grounded, verbatim and complete, short, good
+    question, quantity); procedure in schema order; the quote is the fewest complete
+    sentences that state the kernel, up to 3 passages joined with ` [...] ` when it is
+    stated in separate places (pending design change #10); new examples (Book 5) in
+    schema order, one with a marked splice. Same chapters, one chapter per call, all
+    types once.
+  - *Run:* `test20261229_0dd3e31c` (87 questions: EX 27, FR 30, MCQ 30; 0 rejected).
+    Baseline: round 1's `test20261228_93fc87fd`.
+  - *Provenance gap:* the records are stamped `EX_v0.2`, `FR_v0.4`, `MCQ_v1.2`.
+    `pipeline_config.py` pointed at the new prompt files but kept the old `prompt_id`
+    values. The new files did run: 11 quotes use ` [...] `, which no earlier prompt
+    mentions. Fixed in the amended prompts commit; nothing in the pipeline caught the
+    drift (backlog: prompt versioning).
+  - *Result:*
+    - EX major: 1/27 (4%; round 1 9%). Minor: 9/27 (33%; round 1 39%). Not blind.
+    - No runaway quote: longest 486 characters, none over 1,000 (round 1 had one of
+      13,362).
+    - EX quotes longer again: median 277 characters (round 1: 174 and 214).
+    - Count held: EX 4–5 per chapter, FR and MCQ 5 each (84 → 87).
+    - Splices: 11 of 87 (EX 6, FR 2, MCQ 3), all with the exact marker, 2–3 parts. A
+      few include a part the answer doesn't need.
+    - FR/MCQ answer found word for word in its quote: 46/60 (round 1 42/58). Of the
+      14 misses, 3 are name variants (the quote has a first name only) and are grounded.
+      The other 11 are not (MCQ 8, FR 3):
+      - *description without the name (6):* the quote describes the thing and the
+        answer names it; the model quoted the description instead of splicing in the
+        line that names it.
+      - *wrong passage (2):* one fact in FR and MCQ quoted from its aftermath; EX found
+        the line that names it.
+      - *the answer is the speaker (3):* the quote is first person and the question asks
+        who. The speaker is the claim here, not context: with a different speaker the
+        answer changes (the test above).
+    - Two quotes stop mid-sentence (FR, MCQ). The truncation guard only checks for a
+      final `,` or `:`.
+    - Two EX questions are not Why/How; one MCQ states a character's mistaken belief as
+      the fact.
+  - *Reading:* the EX target holds with the aligned prompts, runaways are gone and the
+    count held. FR/MCQ grounding is the remaining problem: the model rarely splices
+    when the name sits apart from the description.
+- **Next (after round 2):**
+  1. FR v0.6 / MCQ v1.4: when the answer is a name, the quote must contain it (splice
+     in the line that names it); the same for a speaker. Same trial set; compare FR/MCQ
+     grounding, splice share and count.
+  2. Then a deterministic answer-in-quote check (name variants allowed) that flags
+     rather than rejects, run on rounds 2 and 3, to gauge how much the prompt rule
+     alone fixes.
+  3. Truncation guard: also flag a quote, or a spliced part, that doesn't end as a
+     sentence.
+  4. Oversized-quote guard still needed: 0 in 87 doesn't prove the fix.
+- **Status:** running (Dec 29, 2026): round 2 meets the EX rule; FR/MCQ grounding next
 
 ## Candidates to move here from the backlog
 
