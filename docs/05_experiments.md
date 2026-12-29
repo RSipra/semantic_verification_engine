@@ -96,7 +96,8 @@ the result here and record any resulting decision as an ADR or a pending design 
 - **Open choices:**
   - exact vs fuzzy segment match (e.g. similarity ≥ 0.9) — calibrate against the
     hand-graded examples: pick the variant that agrees best with manual ratings
-  - product decision: may a spliced (1) quote be shown to players as "the source"?
+  - ~~product decision: may a spliced (1) quote be shown to players as "the source"?~~
+    Decided 2026-12-29: yes, marked with ` [...] `; see pending design change #10.
 - **Links:** becomes the validation gate *and* the core of E1's `find_quote` tool (the
   prevention version: the model sees "segment 3 not found" and corrects before returning).
   If E6 adopts claims, grounding can be checked per claim (claims vs chapter) instead of
@@ -521,7 +522,7 @@ the result here and record any resulting decision as an ADR or a pending design 
 - **Method:** `GenStdResponse` / `GenMcqResponse` reordered to
   `source_reference, source_quote, answer, question` (MCQ options last); prompts
   unchanged (their output format still lists the old order; the schema decides at
-  decoding). Commit `da8e6b2f` on `exp/ex-grounding`. Same chapters as E11, one chapter
+  decoding). Commit `fe697282` on `exp/ex-grounding`. Same chapters as E11, one chapter
   per call: all types once, EX once more.
 - **Runs:** `test20261228_93fc87fd` (all types, 84 questions, 0 rejected);
   `test20261228_90fb83c1` (EX only, 28). Baseline: E11's trial `test20261223_a77f3b46`.
@@ -559,6 +560,25 @@ the result here and record any resulting decision as an ADR or a pending design 
      isn't stated) as a separate step (EX v0.4), if major stays above target.
 - **Gap found:** the run manifest records prompt versions but not the code commit or
   the schema, so this trial and E11's have identical manifests (backlog item).
+- **Rule conflict found while choosing examples:** a fact whose name appears pages
+  after its description can't meet both "shortest consecutive passage" and "answer in
+  the quote". The model can quote the description (answer not grounded), splice (E2
+  grade 1) or skip the kernel. Bears on E2's open decision (spliced quotes shown to
+  players?) and on E10 (several sentence ids per quote). Decided: marked splices,
+  see pending design change #10. Examples show one marked splice; the others avoid it.
+- **Interpretation vs answer (for the validation judge):** reading any quote needs
+  in-universe context (who "he" is, what a name refers to), and questions must supply
+  it to be standalone. The grounding test is whether the quote contains the claim the
+  answer makes, not whether outside knowledge was used at all. The tracer judge's
+  wording ("anchored in source quote only, no external lore") would also fail the
+  interpretive kind: calibrate it, and use one rule for the judge and any EX v0.4
+  grounding wording. Test: if the context were wrong, would the answer change? Found
+  with an FR example: the question names the character who received something, the
+  quote refers to her only by pronoun, and the sender (the answer) is stated. Splicing
+  in an earlier passage would not have named her either; it is context, not the claim.
+  Backlog: validation judge, grounding wording (pending the aligned-prompt trial).
+- **Splice marker:** ` [...] ` confirmed absent from the corpus (2026-12-29), so every
+  occurrence in an output came from the model.
 - **Status:** running (Dec 28, 2026): schema order meets the rule; prompt alignment next
 
 ## Candidates to move here from the backlog

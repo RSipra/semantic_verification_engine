@@ -20,6 +20,7 @@ expensive part to reconstruct.
 | 7 | `chunk` and `batch` used interchangeably | Decided |
 | 8 | Source attribution check in validation | Open |
 | 9 | Producer output, staging and the Bronze gate (with model cleanup) | Decided; A and C before Books 4 and 7 |
+| 10 | Source quote contract: marked splices, and what "grounded" means | Decided; prompts first, with E12 |
 
 ---
 
@@ -699,6 +700,94 @@ them and reading with `[]` until the first real run is cheaper than carrying a
 compatibility rule from before there is anything to be compatible with. The
 version case becomes live the first time a field is added *after* a real run
 exists.
+
+
+---
+
+## 10 · Source quote contract: marked splices, and what "grounded" means
+
+**Status:** Decided. In the prompts with E12's aligned versions (EX v0.3, FR v0.5, MCQ v1.3); the grader and guards are not built
+**Date:** 2026-12-29
+
+### The change
+
+**What a source quote may be.** Up to 3 passages from the question's chapter, in
+chapter order, each one or more complete sentences copied verbatim. One passage
+where the kernel is stated in one place; passages joined with ` [...] ` only
+when it is stated in separate places. Spliced quotes are shown to players, with
+the marker.
+
+**What "grounded" means.** The claim the answer makes is stated in the quote.
+In-universe context needed to read the quote or to make the question standalone
+(who "he" is, what a place is) is allowed; knowledge that supplies the answer's
+claim is not.
+
+**How the prompts enforce it.** A ranked priority list, the same in all three
+prompts: grounded, then verbatim and complete, then short (fewest sentences;
+splice only when needed), then a good question, then quantity. The higher one
+wins when they conflict. One example shows a marked splice.
+
+### Why
+
+- **The rules collide.** A fact described in one place and named pages later
+  can't meet both "one consecutive passage" and "answer in the quote". The model
+  can quote the description (answer not grounded), splice, or skip the kernel.
+  Without a stated rule it resolves this silently, in favour of whatever the
+  prompt stresses most (the goals are variety, then count; grounding was only a
+  step rule). Found while choosing examples (E12).
+- **Splicing, not skipping:** skipping narrows kernel choice toward facts stated
+  tidily in one place, which works against the goal of interesting, less obvious
+  questions. A marked splice keeps the kernel and keeps the grounding checkable.
+- **Why a marker:** the book uses `...` itself (pauses, trailing off). A splice
+  written as `...` can't be told from the book's punctuation, by code or by a
+  player. ` [...] ` was confirmed absent from the corpus (2026-12-29), so every
+  occurrence in an output came from the model. It is the standard editorial mark
+  for omitted text: the model uses it without being taught, and players read it.
+- **Complete sentences:** a fragment can hide a truncation or change the meaning.
+- **At most 3 parts:** keeps splicing from becoming a way to stitch a scene
+  together, and bounds the quote's length.
+- **The grounding line:** "no external knowledge" would fail every quote, since
+  any isolated passage needs context to read. The test that matters is whether
+  the quote contains the answer's claim.
+
+### Considered and rejected
+
+- **Skip kernels that can't be quoted in one passage:** cleaner data, but costs
+  the less obvious facts.
+- **`||` as the marker:** absent from the corpus too, but arbitrary to the model,
+  reads as a glitch to players, and breaks Markdown tables (run reviews).
+- **A sentence cap (for example 3):** EX quotes run over 3 sentences about half
+  the time (E12); "shortest passage that states the kernel" bounds length
+  without cutting reasons short.
+- **A list of passages in the schema** (`source_quote: list[str]`): the
+  structural version, but a schema change; it belongs with E10 (quote by
+  reference). The contract (up to 3 parts, chapter order, complete sentences)
+  carries over.
+
+### Consequences
+
+- **E2's product question is answered:** spliced quotes may be shown, marked.
+  E2's grader splits on ` [...] ` rather than on `...`: one part found in the
+  chapter grades 2, all parts found in order grades 1 (a marked splice). Text
+  joined without the marker breaks the contract and is flagged.
+- **#8 · Source attribution:** with one chapter per call (E11), new runs have one
+  chapter per call, so the chapter is known; the per-part matching still applies
+  to runs made with two chapters per call.
+- **Guards:** the oversized-quote guard measures all parts together; the
+  truncation guard can check that each part ends as a sentence.
+- **Validation judge:** its grounding wording is calibrated to the line above,
+  and the same wording is used in any later EX prompt.
+
+### Actions
+
+- [ ] **Prompts:** EX v0.3, FR v0.5, MCQ v1.3 state the contract (priorities,
+      quote step, one marked-splice example); trialled in E12
+- [ ] **Trial metrics:** share of spliced quotes; each part complete, verbatim
+      and in chapter order; questions per chapter
+- [ ] **E2 grader:** split on the marker; calibrate against hand grades
+- [ ] **Guards:** oversized quote (all parts); truncation (each part)
+- [ ] **Validation judge:** grounding wording
+- [ ] **ADR** once the prompts and the grader land; then delete this entry
 
 ---
 
