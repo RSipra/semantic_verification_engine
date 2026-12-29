@@ -655,8 +655,12 @@ the result here and record any resulting decision as an ADR or a pending design 
     next lever.
 - **Next (after round 3):**
   1. Deterministic answer-in-quote check: a dev script over rounds 2 and 3 first, then
-     a flag at generation. Passes if the whole answer, or a distinctive word from it
-     (not a generic word such as Professor, Potion, Charm or Map), is in the quote.
+     a deterministic tier in validation, before the LLM judge. It judges support, a
+     semantic question, so it belongs in validation, not in generation's structural
+     gate. Passes if the whole answer, or a distinctive word from it (not a generic word
+     such as Professor, Potion, Charm or Map), is in the quote. On rounds 2 and 3 a
+     first version flags exactly the records marked by reading (11 and 9); the generic
+     words were chosen on those records, so Book 4 is the fair test.
   2. Shuffle `mcq_options` in code after parsing: the answer's position is skewed in
      both rounds, toward a different option each time.
   3. Later, if flags stay common: extend the quote in code to the nearest sentence that
