@@ -456,13 +456,13 @@ the result here and record any resulting decision as an ADR or a pending design 
   them?
 - **Why:** the prompts ask for 4–6 questions of a type for "the provided text". With
   two chapters per call that is 4–6 per *call*, half what the strategy planned
-  ([`03-0_prompt_eng_strategy.md`](notebooks/02_research/03_aces_generating_new_questions/03-0_prompt_eng_strategy.md): 4–6 *per chapter*). [Book 3 v2](docs/run_reviews/2026-12-21_book3.md)(`run20261221_7686d4d2`)
+  ([`03-0_prompt_eng_strategy.md`](../notebooks/02_research/03_aces_generating_new_questions/03-0_prompt_eng_strategy.md): 4–6 *per chapter*). [Book 3 v2](run_reviews/2026-12-21_book3.md) (`run20261221_7686d4d2`)
   shows the effect: one chapter of a call often takes most of the questions (2–3 against
   11–13 in five calls), chapters 7, 9 and 17 have 2 each, and seven type-and-chapter
   cells are empty. At this rate three books give about 230 EX and 250 FR, at or just
   under the strategy's 250–300 target, before validation.
 - **Already settled:** position in the call is not the main cause ([prompt
-  experiments](notebooks/02_research/03_aces_generating_new_questions/03-0_prompt_eng_strategy.md), iteration v3, primacy check: small position effect, larger content
+  experiments](../notebooks/02_research/03_aces_generating_new_questions/03-1_prompt_eng_experimentation.ipynb), iteration v3, primacy check: small position effect, larger content
   effect); v2's skew runs both ways.
 - **Hypothesis:** the qualifier holds: thin chapters stay at 0–3 per type, dense ones
   give 4–6, so per chapter adds questions where there is content to ask about.
@@ -480,7 +480,86 @@ the result here and record any resulting decision as an ADR or a pending design 
   questions.
 - **Caveat:** per-chapter counts come from `source_reference`, the model's claim
   (`docs/04_pending_design_changes.md` #8, source attribution check).
-- **Status:** running (Dec 23, 2026)
+- **Trial run:** `test20261223_a77f3b46` (18 calls, 88 questions, 0 rejected; two
+  `504 DEADLINE_EXCEEDED`, both recovered on retry).
+- **Result:**
+  - *Counts:* thin chapters went from 0–2 to 4–5 per type (EX 4–5, FR and MCQ 5).
+    The count criterion **failed**, but it turned out not to measure padding: the model
+    fills its 4–6 per call whatever it is given, so v2's low counts came from competing
+    with the other chapter in the call, not from thin content.
+  - *Repeats within a type:* none in the thin chapters; one pair in a dense chapter
+    (FR, ch 18).
+  - *Repeats across types:* 2–5 facts per chapter asked by two or three types, in thin
+    and dense chapters alike; about 9–12 distinct facts per chapter remain (v2: 7.4
+    questions per chapter). Deduplication in validation removes the rest.
+  - *EX answers that go beyond their quote* (blind read, all EX of v2 and the trial,
+    one rule): major (main point not in the quote) v2 16/51 (31%), trial 8/28 (29%),
+    Fisher p = 1.0. Within the trial: thin chapters 6/14 (43%), dense 2/14 (14%),
+    p ≈ 0.21 (indicative). Grader had read the trial's EX earlier, so not fully blind.
+  - One trial question copied an EX prompt example from another book (question and
+    answer).
+- **Decision (Dec 24, 2026):** one chapter per call for Books 4 and 7, all types. It
+  restores the strategy's 4–6 per chapter, enforced by structure rather than by the
+  prompt, and roughly doubles grounded EX per book (about 26 → 60 at the measured
+  rate). Stretching is an EX problem at either batch size: see E12. Not decided:
+  Book 3 v3 or keep v2 (after the setup is final); 4–6 *per chapter* in the prompt
+  with two chapters per call (half the calls; untested, only worth it if request
+  limits bind).
+- **Status:** concluded (Dec 24, 2026): one chapter per call adopted
+
+## E12 — Quote first: response schema field order
+
+- **Question:** If the model writes the source quote before the answer and question,
+  do fewer EX answers state things their quote doesn't?
+- **Why:** E11's blind read found about 30% of EX answers go beyond their quote on the
+  main point. With a response schema the model writes fields in schema order
+  (`google-genai` sends the Pydantic field order as `propertyOrdering`), and the order
+  was `question → answer → source_reference → source_quote`: the model answered from
+  memory, then found a quote to fit.
+- **Hypothesis:** quote first, then the answer drawn from it, then the question
+  (answer-aware question generation) cuts major stretching substantially.
+- **Method:** `GenStdResponse` / `GenMcqResponse` reordered to
+  `source_reference, source_quote, answer, question` (MCQ options last); prompts
+  unchanged (their output format still lists the old order; the schema decides at
+  decoding). Commit `da8e6b2f` on `exp/ex-grounding`. Same chapters as E11, one chapter
+  per call: all types once, EX once more.
+- **Runs:** `test20261228_93fc87fd` (all types, 84 questions, 0 rejected);
+  `test20261228_90fb83c1` (EX only, 28). Baseline: E11's trial `test20261223_a77f3b46`.
+- **Decision rule:** adopt if EX major falls to about 15% or less over both runs, with
+  no new rejections or loss of count in FR and MCQ.
+- **Result:**
+  - *EX major:* 8/28 (29%) → 5/54 (9%); Fisher p ≈ 0.05. Run 1 1/26, run 2 4/28.
+    Two of the five in thin chapters, three in dense. **Rule met.** Not blind: the
+    grader had read both files before grading.
+  - *EX minor* (main point grounded, background or a definition added): 11% → 39%.
+    Answers now anchor on the quote's main point and embellish around it.
+  - *Quotes longer:* median 126 → 174 (run 1) and 214 (run 2) characters; normal max
+    435.
+  - *One runaway quote:* an FR question in chapter 10 quoted 13,362 characters (a
+    whole scene); its answer is not in the quote. Grounding would grade it 2 (real
+    text), so validation would not catch it.
+  - *One question that doesn't match its answer* (FR, ch 8: the question asks for a
+    body part, the answer names the creature): a risk of writing the answer first.
+  - FR/MCQ answers found word for word in their quote: unchanged (41/60 → 42/58).
+- **Likely cause of the runaway:** the prompts' procedure still puts the quote last
+  ("the sentence(s) that serve as the ground truth" for a fact already chosen), so the
+  model quotes before any kernel is written (no thinking tokens), and nothing bounds
+  the quote's length. Once copying starts, the next word of the chapter is always the
+  likeliest token.
+- **Next:**
+  1. Align the prompts with the schema (EX v0.3, FR v0.5, MCQ v1.3): procedure order
+     kernel → quote → answer → question; quote bounded to the 1–3 consecutive sentences
+     that state the kernel; output format and examples reordered. Same trial set; compare
+     quote lengths, runaways, question–answer mismatches and EX major.
+  2. Oversized-quote guard (quarantine above a length limit) whatever step 1 shows: the
+     runaway was 1 in 84, so a clean trial can't prove it's fixed.
+  3. If runaways persist: a short `trivia_kernel` field first in the schema, so the plan
+     is written before the quote.
+  4. EX answer-grounding wording (every reason in the quote; skip kernels whose *why*
+     isn't stated) as a separate step (EX v0.4), if major stays above target.
+- **Gap found:** the run manifest records prompt versions but not the code commit or
+  the schema, so this trial and E11's have identical manifests (backlog item).
+- **Status:** running (Dec 28, 2026): schema order meets the rule; prompt alignment next
 
 ## Candidates to move here from the backlog
 
