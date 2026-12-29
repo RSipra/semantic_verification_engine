@@ -3,7 +3,7 @@
 ## Now / Next
 1. Pipeline orchestrator, full chain only (§8; pending design change #4) — in progress
 2. ~~First full book run, through the orchestrator~~ — done 11 Dec 2026 (`run20261211_6887f760`, BOOK_3, 147 questions)
-2a. Setup for Books 4 and 7: one chapter per call (E11), quote-first schema + aligned prompts (E12), then the preconditions (§8, "Before Books 4 and 7")
+2a. Setup for Books 4 and 7: ~~one chapter per call (E11), quote-first schema + aligned prompts (E12)~~ both decided, E12 adopted 29 Dec; then the preconditions (§8, "Before Books 4 and 7")
 3. Hiring signal: CI on main, README (+ architecture diagram) and GitHub profile (§13; Execution plan, Sprint 2.5)
 4. Narrow model fix, minimal FastAPI on the VM, deploy from main (§3, §10; Execution plan, Sprint 2.5)
 5. ⏸ Deliberate pause. After it: model contract stage (2.6), validation pipeline v0 (2.7), claim decomposition E6 (2.8), stateless runtime + Cloud Run (2.9)
@@ -158,15 +158,15 @@
 - [X] ~~Migrate Book 3~~ dropped (17 Dec): the full v2 re-run writes straight into the new layout
 - [X] **Questions per chapter** (E11, decided 24 Dec): one chapter per call for Books 4 and 7. Restores the strategy's 4–6 per chapter; about double the grounded EX per book
 - [ ] **One chapter per call as the default** — `--batch-size` default 2 → 1, and its help text ("Default: 2 (Proven)")
-- [ ] **Quote-first schema and aligned prompts** (E12; branch `exp/ex-grounding`)
+- [X] **Quote-first schema and aligned prompts** (E12; branch `exp/ex-grounding`, adopted and merged 29 Dec: EX major 7% over rounds 2 and 3)
   - [X] Schema order `source_reference, source_quote, answer, question` (`fe697282`): EX major stretching 29% → 9% in two trials (not blind)
   - [X] Prompts aligned with the schema: EX v0.3, FR v0.5, MCQ v1.3 — goals no longer ranked, plus a ranked priority list (grounded, verbatim and complete, short, good question, quantity); procedure order kernel → source → quote → answer → question; quote = the fewest sentences that state the kernel (FR/MCQ usually 1–2, EX usually 1–5), up to 3 complete-sentence passages joined with ` [...] ` when the kernel is stated in separate places (pending design change #10); output format and example keys in schema order; one example shows a marked splice, the others a single passage; examples from Books 1, 2, 5, 6 only (four come from Books 3, 4, 7); FR example categories in its list. Remove the TODO in `response_schemas.py`
   - [X] Trial (done 29 Dec: `test20261229_0dd3e31c`; EX major 4%, no runaway, count held; 11/60 FR/MCQ answers not in their quote, see E12 round 2) (same chapters, one chapter per call, all types) against `test20261228_93fc87fd`: quote length (>3 sentences, >1,000 characters), question–answer mismatches, EX major; share of spliced quotes, and whether each part is complete, verbatim and in chapter order; questions per chapter and category spread (the cost of the priorities). Then merge into main
   - [X] FR v0.6 / MCQ v1.4: a name answer (or a speaker) must appear in the quote, spliced in if it sits apart from the description; trial on the same set. Done 29 Dec (`test20261229_7e815379`): ungrounded FR/MCQ 11/60 → 9/59; the same facts still fail although every name is in its chapter (E12 round 3)
-  - [ ] Then a deterministic answer-in-quote check (name variants allowed; flag, don't reject), run on rounds 2 and 3 to gauge what the prompt rule alone fixes. Dev script first (`scripts/dev/check_answer_in_quote.py`, tests ready); in the pipeline it belongs in validation, as a deterministic tier before the LLM judge, not in generation
+  - [X] Then a deterministic answer-in-quote check (name variants allowed; flag, don't reject), run on rounds 2 and 3 to gauge what the prompt rule alone fixes. Dev script first (`scripts/dev/check_answer_in_quote.py`, tests ready); in the pipeline it belongs in validation, as a deterministic tier before the LLM judge, not in generation. Done 29 Dec: `scripts/dev/check_answer_in_quote.py` on main, matches the reading (11 and 9). A run-review step, not a data field; in validation only if the judge misses these cases
   - [ ] Shuffle `mcq_options` in code after parsing: the answer's position is skewed in both rounds (first option 15/30 in round 3), toward a different option each time; the answer still matches by text
-  - [ ] Fix the `prompt_id` drift found in round 2 (done in the amended prompts commit); then merge into main
-  - [ ] If major stays above target: EX v0.4 grounding rules (every reason stated in the quote; skip kernels whose *why* isn't stated)
+  - [X] Fix the `prompt_id` drift found in round 2 (amended prompts commit; a test now checks each `prompt_id` against its file name); merged into main
+  - [X] ~~If major stays above target: EX v0.4 grounding rules (every reason stated in the quote; skip kernels whose *why* isn't stated)~~ not needed: EX major 7% over rounds 2 and 3
 - [ ] **Truncation guard: quotes that stop mid-sentence** (E12 round 2: 2 of 87, one FR, one MCQ): the guard only checks for a final `,` or `:`. Also flag a `source_quote`, or a spliced part, that doesn't end with sentence punctuation (`.`, `!`, `?`, `...`, ` --`, optionally followed by a closing quote). Flag first and read the cases: headings and quoted titles end without punctuation
 - [ ] **Oversized-quote guard** (E12: one FR quote ran to 13,362 characters with quote first; normal max 435): quarantine a `source_quote` above a limit (about 1,000 characters) as `oversized_quote`; a new `FailureMode`, a check in `process_and_save_response` next to the truncation guard, tests. Needed whatever the prompt trial shows: it was 1 in 84, so a clean trial can't prove it is fixed
 - [ ] **Book 3: v3 or keep v2** — decide once the setup above is final. v3 = a full re-run on the final setup (one setup across Books 3, 4, 7); otherwise finish the v2 review (quality read, decision) and promote v2
@@ -185,6 +185,7 @@ Not blocking Books 4 and 7; do these once the book runs are in.
   - Its remaining doc actions: amend ADR-P2-011 (still places schema enforcement at the Silver entrance); design doc — invariant "every route into Bronze runs the structural gate", Figure 5, and the Bronze row of the data-tier table ("Raw / Ingestion & Schema Check" is pre-decision)
   - Check whether records carry `data_tier = bronze`, and whether the field is updated as records move tiers (pending doc, amendments)
 
+- [ ] **Run-review checks for Books 4 and 7:** coverage per chapter; duplicates (`check_duplicates.py`, below); answer-in-quote (`check_answer_in_quote.py`) against the baselines from E12 (FR/MCQ answers not in their quote about 15%; EX major about 7%, by reading). Read every flagged record; a rate that moves a lot between runs is a drift signal
 - [ ] **Duplicate check script** (`scripts/dev/check_duplicates.py`, tests ready): the tracer's deduplication per chapter, for run reviews (Book 4's review needs it)
 
 ### Open decisions
@@ -215,6 +216,7 @@ Not blocking Books 4 and 7; do these once the book runs are in.
 - Source attribution check in validation → pending design change #8 (`pending_design_changes.md`)
 - [ ] **Validation judge: grounding wording** (pending design change #10) — the tracer judge's "anchored in source quote only, no external lore" would fail quotes that need context to read. The line instead: the quote must state the answer's claim; the question may supply context (who a pronoun refers to, who a scene is about). Test: if the context were wrong, would the answer change? Calibrate on hand-graded cases, including a question that names a character the quote refers to only by pronoun. Use the same wording in EX v0.4 if it is needed
   - Pending the aligned-prompt trial: its records are the first written under this line, so take the calibration cases from it, and settle the wording once its results are read
+  - Calibration cases: the records `check_answer_in_quote.py` flags (labelled "the quote doesn't state its answer"). If the judge catches them, no deterministic tier is needed in validation
 
 ### Validation gaps (enrichment fields)
 - [ ] **Carry the tracer's enrichment audit into `qa_validation`** — the LLM Judge pass on hints, explanations and answer variations exists as tracer notebook work (§ 3.4) and does not run on pipeline output, so pipeline-generated hints have had no audit. See notebook § 3.4.1 for the three failure modes and what catches each.

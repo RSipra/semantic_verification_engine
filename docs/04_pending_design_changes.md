@@ -706,7 +706,7 @@ exists.
 
 ## 10 · Source quote contract: marked splices, and what "grounded" means
 
-**Status:** Decided. In the prompts with E12's aligned versions (EX v0.3, FR v0.5, MCQ v1.3); the grader and guards are not built
+**Status:** Decided. In the prompts (EX v0.3, FR v0.6, MCQ v1.4, adopted 2026-12-29); the grader and guards are not built
 **Date:** 2026-12-29
 
 ### The change
@@ -780,9 +780,9 @@ wins when they conflict. One example shows a marked splice.
 
 ### Actions
 
-- [ ] **Prompts:** EX v0.3, FR v0.5, MCQ v1.3 state the contract (priorities,
+- [X] **Prompts:** EX v0.3, FR v0.6, MCQ v1.4 state the contract (priorities,
       quote step, one marked-splice example); trialled in E12
-- [ ] **Trial metrics:** share of spliced quotes; each part complete, verbatim
+- [X] **Trial metrics:** share of spliced quotes; each part complete, verbatim
       and in chapter order; questions per chapter
 - [ ] **E2 grader:** split on the marker; calibrate against hand grades
 - [ ] **Guards:** oversized quote (all parts); truncation (each part)

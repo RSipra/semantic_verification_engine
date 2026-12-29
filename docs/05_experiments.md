@@ -654,19 +654,26 @@ the result here and record any resulting decision as an ADR or a pending design 
     changes have reached a plateau for FR/MCQ grounding. A deterministic check is the
     next lever.
 - **Next (after round 3):**
-  1. Deterministic answer-in-quote check: a dev script over rounds 2 and 3 first, then
-     a deterministic tier in validation, before the LLM judge. It judges support, a
-     semantic question, so it belongs in validation, not in generation's structural
-     gate. Passes if the whole answer, or a distinctive word from it (not a generic word
-     such as Professor, Potion, Charm or Map), is in the quote. On rounds 2 and 3 a
-     first version flags exactly the records marked by reading (11 and 9); the generic
-     words were chosen on those records, so Book 4 is the fair test.
+  1. Answer-in-quote check (`scripts/dev/check_answer_in_quote.py`, done): passes if the
+     whole answer, or a distinctive word from it (not a generic word such as Professor,
+     Potion, Charm or Map), is in the quote. On rounds 2 and 3 it flags exactly the
+     records marked by reading (11 and 9); the generic words were chosen on those
+     records, so Book 4 is the fair test. It is external evaluation, a run-review step,
+     not a data field: grounding's formal check is validation's judge, and a second
+     stored answer could disagree with it. When validation is built, run the judge on
+     the flagged records; only if it misses them, add the rule as a deterministic tier
+     inside validation (it judges support, so not in generation's structural gate).
   2. Shuffle `mcq_options` in code after parsing: the answer's position is skewed in
      both rounds, toward a different option each time.
   3. Later, if flags stay common: extend the quote in code to the nearest sentence that
      names the answer, alongside E2's snapping.
-- **Status:** running (Dec 29, 2026): rounds 2 and 3 meet the EX rule; FR/MCQ grounding
-  has plateaued with prompt changes; deterministic check next
+- **Decision (Dec 29, 2026):** adopt the quote-first schema and the aligned prompts (EX
+  v0.3, FR v0.6, MCQ v1.4) for Books 4 and 7. EX major stretching: 29% (E11) → 9%
+  (round 1) → 4/55, 7% (rounds 2 and 3), under the 15% rule; no runaway quote in 174
+  records since alignment; counts per chapter held. FR/MCQ answers not stated in their
+  quote level off at about 15% under prompt changes: carried forward as a run-review
+  baseline (the check above), not fixed by further prompt rounds.
+- **Status:** concluded (Dec 29, 2026): adopted; `exp/ex-grounding` merged into main
 
 ## Candidates to move here from the backlog
 
