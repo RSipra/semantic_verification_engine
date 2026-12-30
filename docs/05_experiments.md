@@ -502,10 +502,11 @@ the result here and record any resulting decision as an ADR or a pending design 
 - **Decision (Dec 24, 2026):** one chapter per call for Books 4 and 7, all types. It
   restores the strategy's 4–6 per chapter, enforced by structure rather than by the
   prompt, and roughly doubles grounded EX per book (about 26 → 60 at the measured
-  rate). Stretching is an EX problem at either batch size: see E12. Not decided:
-  Book 3 v3 or keep v2 (after the setup is final); 4–6 *per chapter* in the prompt
-  with two chapters per call (half the calls; untested, only worth it if request
-  limits bind).
+  rate). Stretching is an EX problem at either batch size: see E12. Decided later
+  (Dec 29): Book 3 v3, a full re-run on the final setup. Not decided: 4–6 *per
+  chapter* in the prompt with two chapters per call (half the calls; untested). Trial
+  planned before the Book 3 re-run, so Books 3, 4 and 7 share whichever setup wins;
+  trial design and decision rule in the backlog.
 - **Status:** concluded (Dec 24, 2026): one chapter per call adopted
 
 ## E12 — Quote first: response schema field order
