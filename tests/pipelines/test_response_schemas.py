@@ -7,8 +7,9 @@ it. These tests keep the two in step and check the wiring:
 | Area      | Checks                                                                     |
 |-----------|----------------------------------------------------------------------------|
 | Drift     | every schema field exists on DraftQuestion; MCQ adds only mcq_options      |
-| Config    | generation strategies send the right schema per type; enrichment sends none |
-| API call  | make_api_call passes the strategy's schema, or None (plain JSON mode)      |
+| Config    | generation strategies send the right schema per type; enrichment sends none|
+| API call  | make_api_call passes the strategy's schema, or None (plain JSON mode) , and|
+|           | its thinking level, or none (model default)                                |
 | Prompts   | the examples are valid JSON; prompt_id matches the prompt file's name      |
 """
 
@@ -19,6 +20,7 @@ import re
 
 import pytest
 from google import genai
+from google.genai import types
 
 from core.models import DraftQuestion
 import scripts.pipelines.generate_questions.generate_questions as gen
@@ -90,6 +92,22 @@ def test_make_api_call_passes_schema_or_none(strategy_config, expected, monkeypa
         assert sent.response_schema is None
     else:
         assert sent.response_schema is not None    # the SDK may convert the class; presence is the contract
+
+
+# --- make_api_call passes the thinking level through ----------------------------------
+@pytest.mark.parametrize("strategy_config, expected", [
+    ({"model_name": "m", "thinking_level": "high"}, types.ThinkingLevel.HIGH),
+    ({"model_name": "m"}, None),        # no key: the model's default level (Flash-Lite: minimal)
+], ids=["thinking-level", "no-thinking-level"])
+def test_make_api_call_passes_thinking_level_or_leaves_default(strategy_config, expected, monkeypatch):
+    monkeypatch.setattr(gen, "get_run_logger", lambda: logging.getLogger("test"))
+    client = _CapturingClient()
+    gen.make_api_call.fn(cast(genai.Client, client), "prompt", strategy_config)
+    [sent] = client.configs
+    if expected is None:
+        assert sent.thinking_config is None
+    else:
+        assert sent.thinking_config.thinking_level == expected
 
 # --- prompts: the examples the model copies are valid JSON ----------------------------
 @pytest.mark.parametrize("strategy", GENERATION_STRATEGY, ids=lambda s: s["task_name"])

@@ -52,6 +52,7 @@ GENERATION_STRATEGY =[
         "temperature": 0.7,
         "max_output_tokens": 12000,
         "top_p": 0.95,
+        "thinking_level": "high",  # "minimal", "low", "medium", "high"
     },
     {
         "task_name": "MCQ_Generation",
@@ -64,6 +65,7 @@ GENERATION_STRATEGY =[
         "temperature": 0.7,
         "max_output_tokens": 12000,
         "top_p": 0.95,
+        "thinking_level": "high",
     },
     {
         "task_name": "FR_Generation",
@@ -76,6 +78,7 @@ GENERATION_STRATEGY =[
         "temperature": 0.7,
         "max_output_tokens": 12000,
         "top_p": 0.95,
+        "thinking_level": "high",
     }
 ]
 
