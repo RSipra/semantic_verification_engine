@@ -676,6 +676,62 @@ the result here and record any resulting decision as an ADR or a pending design 
   baseline (the check above), not fixed by further prompt rounds.
 - **Status:** concluded (Dec 29, 2026): adopted; `exp/ex-grounding` merged into main
 
+## E13 — Two chapters per call with per-chapter prompts
+
+- **Question:** With two chapters per call (the original design, half the calls), do
+  prompts that ask for 4–6 questions *per chapter* give each chapter its own quota?
+- **Why:** E11 restored the per-chapter quota by structure (one chapter per call,
+  about 66 generation calls per book). The original design kept two chapters per call,
+  which halves the calls (about 6 minutes and 40k input tokens less per book) and eases
+  daily request limits. The risk, recorded before the trial: the model must keep two
+  counts in one response, and v2 suggests it doesn't balance chapters on its own.
+- **Method:** EX v0.4, FR v0.7, MCQ v1.5 (commit `TWO_PER_CALL_COMMIT`, tag
+  `exp/two-per-call-trial`): the quantity line asks for 4–6 *for each chapter*; the
+  source-options step says the chapters follow the list's order, separated by
+  `--- END OF CHAPTER ---`; splices stay within one chapter. Otherwise the same as
+  E12's round 3 (quote-first schema, the same examples). Same chapters, two per call,
+  paired as in v2 (7–8, 9–10, 17–18): 9 calls.
+- **Decision rule (set before running):** adopt if the thin chapters (7, 9, 17) get
+  within 1 of E12 round 3's count per type (one chapter per call, `test20261229_7e815379`),
+  there are no new repeats within a type, and EX stretching is not higher. Coverage is
+  checked first.
+- **Run A, default thinking (`minimal` for Flash-Lite):** `test20261229_35802c90`.
+  9 calls, none failed or needing attention; input 151.6k tokens (template 14.4k),
+  output 8.6k, thinking 0 (the baseline for run B).
+  - *Per call:* 5–6 questions, 47 in all (round 3: 87). The model spread its usual
+    total across the two chapters instead of giving each 4–6.
+  - *Per chapter, round 3 → run A* (thin chapters 7, 9, 17 in bold):
+
+    | Chapter | EX | FR | MCQ |
+    |-|-|-|-|
+    | **7** | 5 → 3 | 5 → 4 | 5 → 3 |
+    | 8 | 4 → 2 | 5 → 2 | 5 → 2 |
+    | **9** | 5 → 2 | 4 → 4 | 5 → 2 |
+    | 10 | 5 → 3 | 5 → 2 | 5 → 3 |
+    | **17** | 5 → 1 | 5 → 1 | 5 → 2 |
+    | 18 | 4 → 4 | 5 → 4 | 5 → 3 |
+
+    Thin chapters: 2 of 9 cells within 1, so **the rule fails on coverage**, and
+    stretching and repeats weren't graded. Dense chapters fell too: every chapter got
+    about half its one-chapter count.
+  - *Compared with v2* (two chapters per call, "the provided text"): the thin chapters'
+    totals across types rose from 2 each to 10, 8 and 4. The wording spread the
+    questions somewhat; it didn't raise the total.
+  - Per-chapter counts use `source_reference`, the model's claim (pending design change
+    #8), as in v2 and round 3. With two chapters in a call the claim matters more: by
+    reading, one FR question is attributed to chapter 17 though its quote is from 18 (so
+    FR 17 may be 0), and one MCQ quote splices a line from each chapter, against the
+    same-chapter rule.
+  - *Splices:* 12 of 47 (26%; round 3: 16 of 87, 18%).
+- **Possible cause:** with `minimal` thinking the model has little room to plan two
+  counts before writing. Run B tests this.
+- **Next:** run B, the same prompts with `thinking_level: high` (a small code change:
+  the strategy's level is passed to the request when set). If even `high` fails the
+  rule, keep one chapter per call; if it passes, grade stretching and repeats, and
+  compare total tokens and time per book with one chapter per call (thinking tokens
+  bill as output, and slower calls add to the busy-period risk).
+- **Status:** running (Dec 29, 2026): run A fails the rule; run B (thinking) next
+
 ## Candidates to move here from the backlog
 
 These were logged as backlog items but are really experiments:
