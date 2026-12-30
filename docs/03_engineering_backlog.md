@@ -3,7 +3,7 @@
 ## Now / Next
 1. Pipeline orchestrator, full chain only (§8; pending design change #4) — in progress
 2. ~~First full book run, through the orchestrator~~ — done 11 Dec 2026 (`run20261211_6887f760`, BOOK_3, 147 questions)
-2a. Book 3 review, gap re-runs and checks before Books 4 and 7 (§8, "Before Books 4 and 7")
+2a. Setup for Books 4 and 7: ~~one chapter per call (E11), quote-first schema + aligned prompts (E12)~~ both decided, E12 adopted 29 Dec; then the preconditions (§8, "Before Books 4 and 7")
 3. Hiring signal: CI on main, README (+ architecture diagram) and GitHub profile (§13; Execution plan, Sprint 2.5)
 4. Narrow model fix, minimal FastAPI on the VM, deploy from main (§3, §10; Execution plan, Sprint 2.5)
 5. ⏸ Deliberate pause. After it: model contract stage (2.6), validation pipeline v0 (2.7), claim decomposition E6 (2.8), stateless runtime + Cloud Run (2.9)
@@ -29,6 +29,7 @@
   - `test_router::test_dispatch_log_emits_info`: expected `extra` missing the new `"stage": "router"` key
   - `test_ex_evaluator::test_ex_evaluator_with_ambiguous_incorrect_answer`: `@patch` / fixture argument order (patch args must come first)
 - [ ] Run the game locally the same way the container does (`PYTHONPATH=src python src/game_app/main.py`), not only via `-m` / pytest — the container found a bug local runs missed
+  - Found 22 Dec: `src/engine/startup.py` hardcodes `DATASET_PATH = "/app/data/..."` (container only), so `main.py` fails outside Docker; use `path_settings.gold_trivia_path`, which already switches between the container and local paths
 - [ ] Test tidy: `_NoSleepTime` is duplicated in the two flow test files — move into `tests/pipelines/conftest.py` at a third use
 
 ## 2. Observability
@@ -38,6 +39,7 @@
 - [ ] Add session analytics reporting
 - [ ] Add JSONL/structured persistence layer for SessionReport / SessionAggregates
 - [ ] **Integrate warmup health signal into the controller** — startup already collects `WarmupSignals` (health: OK / DEGRADED / FAILED); nothing acts on it yet
+- [ ] **Manifest records the code commit and the response schema** — `git rev-parse HEAD` plus a dirty flag, and each schema's field order. Found 28 Dec (E12): the quote-first trial and E11's trial have identical manifests (same prompts and chapters, different schema), so only the commit hash in the experiments log tells them apart
 - [ ] **Run-level receipt** from the orchestrator: run status, passes, questions ready, skipped (the end-of-run summary, which is only logged today). `promote_bronze` would then read the run status from it instead of combining the per-pass receipts (see its TODO)
   - Decide how the LLM entry fits `system_signals` (other components use `status`; the LLM entry is the full record with `health`)
 - [ ] **Controller observability design** — what the controller consumes, per-call vs per-attempt events for the judge cascade, whether a successful fallback counts as DEGRADED, where events go
@@ -142,7 +144,7 @@
   - [X] The 2 unparseable responses: 1 confirmed (unescaped speech marks in `source_quote`), 1 unknown (error in the truncated part); the same cause confirmed in an FR trial
   - [X] The 1 rejected record: the model left out `question`
   - [X] Prompt openings: why 0 cached (Performance item, "Gemini implicit caching")
-  - [ ] Per-chapter coverage by question type (Observability item, "Per-chapter coverage"), in the review notebook — on Book 3 v2's output, in its review (v1 is superseded)
+  - [X] Per-chapter coverage by question type — Book 3 v2 review (Dec 2026): uneven within a call, which led to E11
   - [ ] Quick quality read of hints and explanations (spoilers, false claims) before generating more books — on Book 3 v2's output, in its review (v1 is superseded)
 - [X] **Quarantine stores the full raw response** (run review finding 3): drop the first/last 1,000-character truncation; `max_output_tokens` already caps the size. `raw_record_truncated` defaults to `False`, with a note that `True` appears only in older entries; a test that a long response is stored in full
 - [X] **Fix the prompts' JSON examples** (finding 4): new prompt versions per type (FR, MCQ; check EX). Decide whether examples keep book quotes or switch to invented ones
@@ -150,10 +152,29 @@
 - [X] **Trial: fixed prompts + schema** on the chapters that failed (17–18, 21–22, 1–2; all types). Adopt if 0 unparseable, no more rejections than Book 3, quality unchanged on a quick read; else fall back to fixed prompts plus a quoting instruction. Book 3 is the baseline (2/33 calls unparseable, 1/148 records rejected)
 - [X] **Curly quotes in transit + truncation guard** (trial finding: with the schema, a straight `"` in dialogue silently truncated `source_quote`): `curl_double_quotes` on the prompt copy in `prepare_prompt` (corpus on disk unchanged); `straighten_record_quotes` right after the generation parse; a round-trip test links the pair. A `source_quote` ending in `,` or `:` is quarantined as `truncated_quote`. Trial: 0/18 calls unparseable, 0/91 records lost (run review, Follow-up)
 - [X] **Manifest records the prompt-build text transform** (follow-up to curly quotes in transit): the model now sees each chapter with curly double quotes, not the corpus file's exact text. Record the transform in the run manifest (e.g. `source_text_transforms: ["curl_double_quotes"]`) so a run states what the model saw; test that the manifest carries it.  Done 21 Dec 2026: `scope.source_text_transforms`, from `SOURCE_TEXT_TRANSFORMS`
-- [ ] **Re-run Book 3 in full (v2)** on the adopted setup, after the output and staging change (replaces the two gap re-runs and the Book 3 migration, decided 17 Dec; run review, Decision): `--books BOOK_3`. v1 (`run20261211_6887f760`) is not promoted and stays the baseline. Then promote v2, `dvc add data/08_generated` and `dvc push`
+- [X] **Re-run Book 3 in full (v2)** (done 21 Dec 2026: `run20261221_7686d4d2`, 162 → 162 → 162; review `docs/run_reviews/2026-12-21_book3.md`, decision pending) on the adopted setup, after the output and staging change (replaces the two gap re-runs and the Book 3 migration, decided 17 Dec; run review, Decision): `--books BOOK_3`. v1 (`run20261211_6887f760`) is not promoted and stays the baseline. Then promote v2, `dvc add data/08_generated` and `dvc push`
 - [X] **Models refactor** (pending design change #9 C): one Bronze class per format with source-neutral names (delete `LegacyStandard` / `LegacyMCQ`), `VALIDATION_REGISTRY` without the source level, rename `BaseQuestion`, enforce or reword `llm_predicted_category` / `llm_predicted_difficulty`; reject empty strings in `DraftQuestion` (#9 C item 8); tests. Confirm Book 3 records hold no class names first. Done 17 Dec: `BronzeStandard` / `BronzeMCQ`, `EnrichedQuestion`; category and difficulty enforced; blank core fields rejected; new `tests/core/test_models.py` and `test_enforce_schema.py`
 - [X] **Output and staging** (#9 A): one file per pass per run; `checkpoints/` · `output/` · `bronze/` with the last pass chosen by position in `steps()`; `promote_run.py` (4 checks, move, `promotions.jsonl`) with tests on invented data. Done 21 Dec: `scripts/pipelines/promote_bronze.py` (8 checks, dry run, run status in the ledger); policy in `data/README.md`; Book 3 v1 in `superseded/`
 - [X] ~~Migrate Book 3~~ dropped (17 Dec): the full v2 re-run writes straight into the new layout
+- [X] **Questions per chapter** (E11, decided 24 Dec): one chapter per call for Books 4 and 7. Restores the strategy's 4–6 per chapter; about double the grounded EX per book
+- [ ] **One chapter per call as the default** — `--batch-size` default 2 → 1, and its help text ("Default: 2 (Proven)")
+- [ ] **Next experiment: two chapters per call, prompts say "4–6 per chapter"** (E11, not decided; trial planned before the Book 3 re-run). The original design's batch with its per-chapter quota, enforced by instruction instead of by structure. Gain: half the calls (about 33 instead of 66 per book, about 6 minutes and 40k input tokens less). Risks: the model must keep two counts in one response, and v2 suggests it doesn't balance chapters on its own; and in busy periods each call is about twice as long (closer to the 60 s request timeout), and a dropped call loses two chapters and resends both on every retry (against that, one chapter per call makes twice as many requests, so more exposure to rate limits; neither side measured yet: v2 had 0 failed calls in 33). Cost: new versions of all three prompts. Trigger: daily request limits bind on book runs, or keeping the original design is wanted
+  - Trial: the same chapters (7–10, 17–18) at two per call (9 calls); compare with the one-chapter trials on coverage per chapter, repeats within a type (`check_duplicates.py`) and EX stretching; also record failed calls and retries per call
+  - Decision rule, set before running: adopt if the thin chapters (7, 9, 17) get within 1 of the one-chapter count per type, no new repeats within a type, and EX stretching is not higher; otherwise keep one chapter per call
+  - Order: planned next, after the quote-first PR and before the Book 3 re-run, as its own experiment and PR, so only one thing changes at a time; the winning setup is used for Books 3, 4 and 7
+- [X] **Quote-first schema and aligned prompts** (E12; branch `exp/ex-grounding`, adopted and merged 29 Dec: EX major 7% over rounds 2 and 3)
+  - [X] Schema order `source_reference, source_quote, answer, question` (`fe697282`): EX major stretching 29% → 9% in two trials (not blind)
+  - [X] Prompts aligned with the schema: EX v0.3, FR v0.5, MCQ v1.3 — goals no longer ranked, plus a ranked priority list (grounded, verbatim and complete, short, good question, quantity); procedure order kernel → source → quote → answer → question; quote = the fewest sentences that state the kernel (FR/MCQ usually 1–2, EX usually 1–5), up to 3 complete-sentence passages joined with ` [...] ` when the kernel is stated in separate places (pending design change #10); output format and example keys in schema order; one example shows a marked splice, the others a single passage; examples from Books 1, 2, 5, 6 only (four come from Books 3, 4, 7); FR example categories in its list. Remove the TODO in `response_schemas.py`
+  - [X] Trial (done 29 Dec: `test20261229_0dd3e31c`; EX major 4%, no runaway, count held; 11/60 FR/MCQ answers not in their quote, see E12 round 2) (same chapters, one chapter per call, all types) against `test20261228_93fc87fd`: quote length (>3 sentences, >1,000 characters), question–answer mismatches, EX major; share of spliced quotes, and whether each part is complete, verbatim and in chapter order; questions per chapter and category spread (the cost of the priorities). Then merge into main
+  - [X] FR v0.6 / MCQ v1.4: a name answer (or a speaker) must appear in the quote, spliced in if it sits apart from the description; trial on the same set. Done 29 Dec (`test20261229_7e815379`): ungrounded FR/MCQ 11/60 → 9/59; the same facts still fail although every name is in its chapter (E12 round 3)
+  - [X] Then a deterministic answer-in-quote check (name variants allowed; flag, don't reject), run on rounds 2 and 3 to gauge what the prompt rule alone fixes. Dev script first (`scripts/dev/check_answer_in_quote.py`, tests ready); in the pipeline it belongs in validation, as a deterministic tier before the LLM judge, not in generation. Done 29 Dec: `scripts/dev/check_answer_in_quote.py` on main, matches the reading (11 and 9). A run-review step, not a data field; in validation only if the judge misses these cases
+  - [ ] Shuffle `mcq_options` in code after parsing: the answer's position is skewed in both rounds (first option 15/30 in round 3), toward a different option each time; the answer still matches by text
+  - [X] Fix the `prompt_id` drift found in round 2 (amended prompts commit; a test now checks each `prompt_id` against its file name); merged into main
+  - [X] ~~If major stays above target: EX v0.4 grounding rules (every reason stated in the quote; skip kernels whose *why* isn't stated)~~ not needed: EX major 7% over rounds 2 and 3
+- [ ] **Truncation guard: quotes that stop mid-sentence** (E12 round 2: 2 of 87, one FR, one MCQ): the guard only checks for a final `,` or `:`. Also flag a `source_quote`, or a spliced part, that doesn't end with sentence punctuation (`.`, `!`, `?`, `...`, ` --`, optionally followed by a closing quote). Flag first and read the cases: headings and quoted titles end without punctuation
+- [ ] **Oversized-quote guard** (E12: one FR quote ran to 13,362 characters with quote first; normal max 435): quarantine a `source_quote` above a limit (about 1,000 characters) as `oversized_quote`; a new `FailureMode`, a check in `process_and_save_response` next to the truncation guard, tests. Needed whatever the prompt trial shows: it was 1 in 84, so a clean trial can't prove it is fixed
+- [X] **Book 3: v3 or keep v2** — decided 29 Dec: **v3**, a full re-run on the final setup (quote-first schema and its prompts; one or two chapters per call, whichever the next trial supports), so Books 3, 4 and 7 share one setup. v2 is not promoted and stays the comparison
+  - [ ] Run Book 3 v3 (`--books BOOK_3`), then its run review with the run-review checks above; promote, `dvc add data/08_generated`, `dvc push`
 - [ ] **Books 4 and 7: preconditions**
   - Certified corpus covers BOOK_4 and BOOK_7 (preflight only passes certified chapters); certify them first if not
   - A `--trial --limit 2` per book against the dedicated server
@@ -169,6 +190,9 @@ Not blocking Books 4 and 7; do these once the book runs are in.
   - Its remaining doc actions: amend ADR-P2-011 (still places schema enforcement at the Silver entrance); design doc — invariant "every route into Bronze runs the structural gate", Figure 5, and the Bronze row of the data-tier table ("Raw / Ingestion & Schema Check" is pre-decision)
   - Check whether records carry `data_tier = bronze`, and whether the field is updated as records move tiers (pending doc, amendments)
 
+- [ ] **Run-review checks for Books 4 and 7:** coverage per chapter; duplicates (`check_duplicates.py`, below); answer-in-quote (`check_answer_in_quote.py`) against the baselines from E12 (FR/MCQ answers not in their quote about 15%; EX major about 7%, by reading). Read every flagged record; a rate that moves a lot between runs is a drift signal
+- [ ] **Duplicate check script** (`scripts/dev/check_duplicates.py`, tests ready): the tracer's deduplication per chapter, for run reviews (Book 4's review needs it)
+
 ### Open decisions
 - [ ] **Quote by reference (sentence ids)**: trigger: quote parse failures or truncated quotes continue after the curly-quote change. The model cites numbered chapter sentences; code fills `source_quote` from the chapter, so quotes are verbatim by construction (no escaping, no splicing). Large change: prompts, sentence splitter, schema, tests
 
@@ -179,6 +203,8 @@ Not blocking Books 4 and 7; do these once the book runs are in.
   The remaining question is which should be the single source of truth: `prompt_id` or the filename. The safer approach is to make `prompt_id` authoritative and derive the filename from it. That way, a mismatch fails immediately when the code loads, rather than silently changing the version recorded in receipts.
 
   The downside is that this would require renaming the existing prompt files, and the notebooks currently reference those paths directly. Make this change the next time the notebooks are updated.
+
+  Evidence (29 Dec, E12 round 2): the two markers drifted. `pipeline_config.py` pointed at the new prompt files with the old `prompt_id` values, so a whole trial was stamped with the previous versions and nothing caught it. Until `prompt_id` is authoritative, a test that each strategy's `prompt_id` matches its file name's version would catch this.
 
   `generation_strategy_version` still has no mechanism. Likely warrants an ADR.
 
@@ -193,6 +219,9 @@ Not blocking Books 4 and 7; do these once the book runs are in.
 - [ ] **ADR-P2-024 second nested field** — a further nested field in the enrichment/validation schemas is suspected to benefit from flattening; not yet identified. ADR left open to accumulate instances.
 - [ ] **`PipelineMetadata` required-vs-Optional ordering** — `lex_enrich_prompt_version` and `semantic_enrich_prompt_version` are required but only knowable post-enrichment; `generation_prompt_version` is Optional but knowable at generation. Backwards relative to pipeline sequence. Confirms why DraftQuestion needs all-Optional.
 - Source attribution check in validation → pending design change #8 (`pending_design_changes.md`)
+- [ ] **Validation judge: grounding wording** (pending design change #10) — the tracer judge's "anchored in source quote only, no external lore" would fail quotes that need context to read. The line instead: the quote must state the answer's claim; the question may supply context (who a pronoun refers to, who a scene is about). Test: if the context were wrong, would the answer change? Calibrate on hand-graded cases, including a question that names a character the quote refers to only by pronoun. Use the same wording in EX v0.4 if it is needed
+  - Pending the aligned-prompt trial: its records are the first written under this line, so take the calibration cases from it, and settle the wording once its results are read
+  - Calibration cases: the records `check_answer_in_quote.py` flags (labelled "the quote doesn't state its answer"). If the judge catches them, no deterministic tier is needed in validation
 
 ### Validation gaps (enrichment fields)
 - [ ] **Carry the tracer's enrichment audit into `qa_validation`** — the LLM Judge pass on hints, explanations and answer variations exists as tracer notebook work (§ 3.4) and does not run on pipeline output, so pipeline-generated hints have had no audit. See notebook § 3.4.1 for the three failure modes and what catches each.
@@ -230,7 +259,8 @@ Not blocking Books 4 and 7; do these once the book runs are in.
 - [ ] **Record API attempts per call** — retries (SDK 503 retry + Prefect task retries) are invisible in the calls log and receipt. Add `attempts` (Prefect `run_count`) to call entries, `api_attempts` to the receipt. SDK-level attempts are not reported by the SDK
 - [ ] **`llm_pass` on every pipeline log line** — lex and semantic enrichment share one flow, so logs are ambiguous; add it to the LoggerAdapter context + log format
 - [ ] **Targeted re-run** — generation: specific chapters per question type; enrichment: feed back quarantined record_ids. Design from the book run's evidence. Input: the receipt's `calls_needing_attention` list, stored as data (lists, counts, cause dicts) rather than display text for this reason; `call_id` joins to the quarantine file for record ids. Manual re-runs first (`--tasks … --chapters …`); automate once the book run shows which interventions are actually made
-- [ ] **Prompt-file validation at load** — required placeholders present, no unknown placeholders. Deferred to the next prompt change: today's prompts ran in trials, `prepare_prompt` already checks the required placeholders, and the manifest records each strategy's `prompt_id` and file
+- [ ] **Copied-example guard** — at generation, quarantine a record whose `source_quote` or question matches a prompt example (exact or near). A copy passes grounding when the example's chapter is in the run. Seen once in E11's trial (an EX example from another book copied, question and answer). Needed before runs that include an example's chapter (Books 1, 2, 5, 6 with the examples chosen for EX v0.3 / FR v0.5 / MCQ v1.3); rotating examples per run only if copies turn out common
+- [ ] **Prompt-file validation at load** — required placeholders present, no unknown placeholders. Due now: the aligned prompts (EX v0.3, FR v0.5, MCQ v1.3) are the next prompt change. Deferred to the next prompt change: today's prompts ran in trials, `prepare_prompt` already checks the required placeholders, and the manifest records each strategy's `prompt_id` and file
 - [ ] **Enrichment module docstring** — the "Failure handling" section lists behaviour not implemented (retry of the missing-id subset); align it with the flow docstring
 - [ ] **Thematic questions** — `source_reference` becomes `list[str]` (a `mode="before"` validator coerces old single strings so Silver rows of both shapes read the same); update prompts, response handling and readers. Needs theme certification first (§12)
 - [X] Generation failure branches — call-level and record-level quarantine, call entries with `failure_mode`, accounting identity, rejection-rate warning, circuit breaker (Oct 2026)

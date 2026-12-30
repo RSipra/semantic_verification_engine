@@ -96,7 +96,8 @@ the result here and record any resulting decision as an ADR or a pending design 
 - **Open choices:**
   - exact vs fuzzy segment match (e.g. similarity ≥ 0.9) — calibrate against the
     hand-graded examples: pick the variant that agrees best with manual ratings
-  - product decision: may a spliced (1) quote be shown to players as "the source"?
+  - ~~product decision: may a spliced (1) quote be shown to players as "the source"?~~
+    Decided 2026-12-29: yes, marked with ` [...] `; see pending design change #10.
 - **Links:** becomes the validation gate *and* the core of E1's `find_quote` tool (the
   prevention version: the model sees "segment 3 not found" and corrects before returning).
   If E6 adopts claims, grounding can be checked per claim (claims vs chapter) instead of
@@ -501,10 +502,11 @@ the result here and record any resulting decision as an ADR or a pending design 
 - **Decision (Dec 24, 2026):** one chapter per call for Books 4 and 7, all types. It
   restores the strategy's 4–6 per chapter, enforced by structure rather than by the
   prompt, and roughly doubles grounded EX per book (about 26 → 60 at the measured
-  rate). Stretching is an EX problem at either batch size: see E12. Not decided:
-  Book 3 v3 or keep v2 (after the setup is final); 4–6 *per chapter* in the prompt
-  with two chapters per call (half the calls; untested, only worth it if request
-  limits bind).
+  rate). Stretching is an EX problem at either batch size: see E12. Decided later
+  (Dec 29): Book 3 v3, a full re-run on the final setup. Not decided: 4–6 *per
+  chapter* in the prompt with two chapters per call (half the calls; untested). Trial
+  planned before the Book 3 re-run, so Books 3, 4 and 7 share whichever setup wins;
+  trial design and decision rule in the backlog.
 - **Status:** concluded (Dec 24, 2026): one chapter per call adopted
 
 ## E12 — Quote first: response schema field order
@@ -521,7 +523,7 @@ the result here and record any resulting decision as an ADR or a pending design 
 - **Method:** `GenStdResponse` / `GenMcqResponse` reordered to
   `source_reference, source_quote, answer, question` (MCQ options last); prompts
   unchanged (their output format still lists the old order; the schema decides at
-  decoding). Commit `da8e6b2f` on `exp/ex-grounding`. Same chapters as E11, one chapter
+  decoding). Commit `fe697282` on `exp/ex-grounding`. Same chapters as E11, one chapter
   per call: all types once, EX once more.
 - **Runs:** `test20261228_93fc87fd` (all types, 84 questions, 0 rejected);
   `test20261228_90fb83c1` (EX only, 28). Baseline: E11's trial `test20261223_a77f3b46`.
@@ -546,8 +548,8 @@ the result here and record any resulting decision as an ADR or a pending design 
   model quotes before any kernel is written (no thinking tokens), and nothing bounds
   the quote's length. Once copying starts, the next word of the chapter is always the
   likeliest token.
-- **Next:**
-  1. Align the prompts with the schema (EX v0.3, FR v0.5, MCQ v1.3): procedure order
+- **Next (after round 1):**
+  1. *(Done: round 2 below.)* Align the prompts with the schema (EX v0.3, FR v0.5, MCQ v1.3): procedure order
      kernel → quote → answer → question; quote bounded to the 1–3 consecutive sentences
      that state the kernel; output format and examples reordered. Same trial set; compare
      quote lengths, runaways, question–answer mismatches and EX major.
@@ -559,7 +561,120 @@ the result here and record any resulting decision as an ADR or a pending design 
      isn't stated) as a separate step (EX v0.4), if major stays above target.
 - **Gap found:** the run manifest records prompt versions but not the code commit or
   the schema, so this trial and E11's have identical manifests (backlog item).
-- **Status:** running (Dec 28, 2026): schema order meets the rule; prompt alignment next
+- **Rule conflict found while choosing examples:** a fact whose name appears pages
+  after its description can't meet both "shortest consecutive passage" and "answer in
+  the quote". The model can quote the description (answer not grounded), splice (E2
+  grade 1) or skip the kernel. Bears on E2's open decision (spliced quotes shown to
+  players?) and on E10 (several sentence ids per quote). Decided: marked splices,
+  see pending design change #10. Examples show one marked splice; the others avoid it.
+- **Interpretation vs answer (for the validation judge):** reading any quote needs
+  in-universe context (who "he" is, what a name refers to), and questions must supply
+  it to be standalone. The grounding test is whether the quote contains the claim the
+  answer makes, not whether outside knowledge was used at all. The tracer judge's
+  wording ("anchored in source quote only, no external lore") would also fail the
+  interpretive kind: calibrate it, and use one rule for the judge and any EX v0.4
+  grounding wording. Test: if the context were wrong, would the answer change? Found
+  with an FR example: the question names the character who received something, the
+  quote refers to her only by pronoun, and the sender (the answer) is stated. Splicing
+  in an earlier passage would not have named her either; it is context, not the claim.
+  Backlog: validation judge, grounding wording (pending the aligned-prompt trial).
+- **Splice marker:** ` [...] ` confirmed absent from the corpus (2026-12-29), so every
+  occurrence in an output came from the model.
+- **Round 2: prompts aligned with the schema (Dec 29, 2026)**
+  - *Method:* EX v0.3, FR v0.5, MCQ v1.3 (commit `d58c8e54`): goals no longer
+    ranked; a ranked priority list (grounded, verbatim and complete, short, good
+    question, quantity); procedure in schema order; the quote is the fewest complete
+    sentences that state the kernel, up to 3 passages joined with ` [...] ` when it is
+    stated in separate places (pending design change #10); new examples (Book 5) in
+    schema order, one with a marked splice. Same chapters, one chapter per call, all
+    types once.
+  - *Run:* `test20261229_0dd3e31c` (87 questions: EX 27, FR 30, MCQ 30; 0 rejected).
+    Baseline: round 1's `test20261228_93fc87fd`.
+  - *Provenance gap:* the records are stamped `EX_v0.2`, `FR_v0.4`, `MCQ_v1.2`.
+    `pipeline_config.py` pointed at the new prompt files but kept the old `prompt_id`
+    values. The new files did run: 11 quotes use ` [...] `, which no earlier prompt
+    mentions. Fixed in the amended prompts commit; nothing in the pipeline caught the
+    drift (backlog: prompt versioning).
+  - *Result:*
+    - EX major: 1/27 (4%; round 1 9%). Minor: 9/27 (33%; round 1 39%). Not blind.
+    - No runaway quote: longest 486 characters, none over 1,000 (round 1 had one of
+      13,362).
+    - EX quotes longer again: median 277 characters (round 1: 174 and 214).
+    - Count held: EX 4–5 per chapter, FR and MCQ 5 each (84 → 87).
+    - Splices: 11 of 87 (EX 6, FR 2, MCQ 3), all with the exact marker, 2–3 parts. A
+      few include a part the answer doesn't need.
+    - FR/MCQ answer found word for word in its quote: 46/60 (round 1 42/58). Of the
+      14 misses, 3 are name variants (the quote has a first name only) and are grounded.
+      The other 11 are not (MCQ 8, FR 3):
+      - *description without the name (6):* the quote describes the thing and the
+        answer names it; the model quoted the description instead of splicing in the
+        line that names it.
+      - *wrong passage (2):* one fact in FR and MCQ quoted from its aftermath; EX found
+        the line that names it.
+      - *the answer is the speaker (3):* the quote is first person and the question asks
+        who. The speaker is the claim here, not context: with a different speaker the
+        answer changes (the test above).
+    - Two quotes stop mid-sentence (FR, MCQ). The truncation guard only checks for a
+      final `,` or `:`.
+    - Two EX questions are not Why/How; one MCQ states a character's mistaken belief as
+      the fact.
+  - *Reading:* the EX target holds with the aligned prompts, runaways are gone and the
+    count held. FR/MCQ grounding is the remaining problem: the model rarely splices
+    when the name sits apart from the description.
+- **Next (after round 2):**
+  1. *(Done: round 3 below.)* FR v0.6 / MCQ v1.4: when the answer is a name, the quote must contain it (splice
+     in the line that names it); the same for a speaker. Same trial set; compare FR/MCQ
+     grounding, splice share and count.
+  2. Then a deterministic answer-in-quote check (name variants allowed) that flags
+     rather than rejects, run on rounds 2 and 3, to gauge how much the prompt rule
+     alone fixes.
+  3. Truncation guard: also flag a quote, or a spliced part, that doesn't end as a
+     sentence.
+  4. Oversized-quote guard still needed: 0 in 87 doesn't prove the fix.
+- **Round 3: a name rule for FR and MCQ (Dec 29, 2026)**
+  - *Method:* FR v0.6, MCQ v1.4 (commit `30f03b3c`, made after the run from the same files):
+    the quote step adds that a name answer must appear in the quote (splice in the line that
+    names it) and that a speaker answer must be named in it. EX unchanged (v0.3). Same chapters
+    and settings.
+  - *Run:* `test20261229_7e815379` (87 questions: EX 28, FR 29, MCQ 30; 0 rejected).
+    Versions stamped correctly; a test now checks each `prompt_id` against its file name.
+  - *Result:*
+    - FR/MCQ answers not grounded (by reading): 9/59 (15%; round 2 11/60). Word for
+      word in the quote: 48/59 (round 2 46/60).
+    - Splices: 16 (round 2: 11). Two FR cases are now grounded by splicing in the line
+      that names the answer; others splice two lines that still don't name it.
+    - The same facts fail again: four of round 2's (a charm, a potion, an object, a
+      creature's definition), one quoted from its aftermath, and one speaker case.
+    - Every failing name appears in its chapter (1 to 23 times), so each kernel could
+      have been grounded: the model doesn't follow the rule, rather than being unable to.
+    - EX major: 3/28 (11%); rounds 2 and 3 together 4/55 (7%). Two EX questions are not
+      Why/How.
+    - MCQ answer position: the first option 15/30 (round 2 favoured the second, 14/30).
+    - The same passage is cut mid-sentence again, in FR and MCQ.
+  - *Reading:* the name rule has a small effect and leaves the same failures, so prompt
+    changes have reached a plateau for FR/MCQ grounding. A deterministic check is the
+    next lever.
+- **Next (after round 3):**
+  1. Answer-in-quote check (`scripts/dev/check_answer_in_quote.py`, done): passes if the
+     whole answer, or a distinctive word from it (not a generic word such as Professor,
+     Potion, Charm or Map), is in the quote. On rounds 2 and 3 it flags exactly the
+     records marked by reading (11 and 9); the generic words were chosen on those
+     records, so Book 4 is the fair test. It is external evaluation, a run-review step,
+     not a data field: grounding's formal check is validation's judge, and a second
+     stored answer could disagree with it. When validation is built, run the judge on
+     the flagged records; only if it misses them, add the rule as a deterministic tier
+     inside validation (it judges support, so not in generation's structural gate).
+  2. Shuffle `mcq_options` in code after parsing: the answer's position is skewed in
+     both rounds, toward a different option each time.
+  3. Later, if flags stay common: extend the quote in code to the nearest sentence that
+     names the answer, alongside E2's snapping.
+- **Decision (Dec 29, 2026):** adopt the quote-first schema and the aligned prompts (EX
+  v0.3, FR v0.6, MCQ v1.4) for Books 4 and 7. EX major stretching: 29% (E11) → 9%
+  (round 1) → 4/55, 7% (rounds 2 and 3), under the 15% rule; no runaway quote in 174
+  records since alignment; counts per chapter held. FR/MCQ answers not stated in their
+  quote level off at about 15% under prompt changes: carried forward as a run-review
+  baseline (the check above), not fixed by further prompt rounds.
+- **Status:** concluded (Dec 29, 2026): adopted; `exp/ex-grounding` merged into main
 
 ## Candidates to move here from the backlog
 

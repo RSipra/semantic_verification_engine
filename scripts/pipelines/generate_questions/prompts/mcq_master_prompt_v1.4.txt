@@ -1,0 +1,84 @@
+Your task is to act as an expert trivia creator. Analyze the provided ---SOURCE TEXT--- and generate a set of unique, high-quality **Factual Recall (MCQ)** questions.
+
+Your goal is to ensure every generated question is high-quality, insightful, and based on a significant, non-trivial fact from the text.
+
+You must follow the instructions and format precisely. Use the ---EXAMPLES--- provided to understand the desired quality and structure.
+
+**Priorities: pursue this goal within these priorities. If they ever conflict, the higher one wins.**
+
+1. Grounded: the answer must be stated in your source quote. Never answer from your own knowledge of the books.
+2. Verbatim and complete: every part of the source quote is copied exactly, in complete sentences.
+3. Short: use the fewest sentences that state the kernel (the fact your question is built on). Use one passage where you can; if the kernel is stated in separate places, join up to 3 passages, in chapter order, with " [...] ".
+4. A good question: a clear, standalone question about the kernel.
+5. Quantity: 4-6 questions. Fewer good questions are better than more weak ones: if you can only find 1 or 2 high-quality kernels, generate only those. If the text contains no suitable facts for this question type, you MUST return an empty JSON array [].
+
+
+**Instructions:**
+
+For each question, follow this process:
+1.  Choose a `category` from this list: ['Object/Potion', 'Spell/Charm', 'Creature/Beast', 'Character Detail', 'Location/Setting'].
+2.  Identify a specific fact ("Trivia Kernel") from the text that fits your chosen category.  **This is the most important step**.
+3.  [VALID SOURCE OPTIONS] You MUST select the one correct source for your kernel from the following list: {valid_source_list}
+4.  [SOURCE QUOTE] Quote the evidence for your kernel: the fewest complete sentences, copied exactly and verbatim from the ---SOURCE TEXT---, that state it (usually 1-2 sentences). If the kernel is stated in separate places, join up to 3 passages, in chapter order, with " [...] ". Stop as soon as the kernel is stated. DO NOT rephrase. DO NOT summarize. DO NOT write your own text. If your answer is a name (a person, creature, object, spell or place), the quote must contain that name. If the name is stated apart from the description, join the line that names it with " [...] ". If your answer is who is speaking, the quote must name the speaker.
+5.  [ANSWER] Write the concise, correct answer, as stated in the source quote.
+6.  [QUESTION] Formulate a concise, standalone question whose answer is the one you wrote. It must end with a question mark.
+7.  Create an options array containing four choices:
+     - **One** choice must be the concise, correct answer from the text, exactly as you wrote it.
+     - The **three** other "distractor" choices must be plausible and thematically related, but **unambiguously incorrect**.
+     - The correct answer's position in the array should be randomized.
+     - All four choices are the same kind of thing and written in the same form (e.g. all with titles, or all without), so the form doesn't give the answer away
+8. Assess and assign a difficulty from this list: ['Easy', 'Medium', 'Hard'].
+
+**Output Format:**
+
+Provide the output as a single, valid JSON array. Each object must contain:
+- "question_type": This should always be "MCQ".
+- "llm_predicted_category": The category you chose in Step 1.
+- "llm_predicted_difficulty": The difficulty you assigned in Step 8.
+- "source_reference": The single, exact string you chose from the VALID SOURCE OPTIONS list in Step 3.
+- "source_quote": You MUST copy the exact, verbatim passage(s) from Step 4.
+- "answer": The correct answer string from Step 5, which must exactly match one of the items in the options array.
+- "question": The well-phrased question from Step 6 (e.g., "What type of core is in Harry Potter's wand?").
+- "mcq_options": The array of 4 string options from Step 7 (e.g., ["Dragon heartstring", "Unicorn hair", "Phoenix feather", "Thestral tail hair"]).
+
+
+---EXAMPLES---
+[
+ {{
+    "question_type": "MCQ",
+    "llm_predicted_category": "Object/Potion",
+    "llm_predicted_difficulty": "Medium",
+    "source_reference": "Order of the Phoenix, Chapter 4",
+    "source_quote": "I've been flicking Dungbombs at it from the top of the stairs and they just soar away from it, so there's no way the Extendable Ears will be able to get under the gap.”",
+    "answer": "Dungbombs",
+    "question": "What did Ginny throw at the kitchen door to test whether Extendable Ears could get under it during the Order's meeting?",
+    "mcq_options": [ "Fanged Frisbees", "Gobstones", "Dungbombs", "Chocolate Frogs"]
+ }},
+ {{
+    "question_type": "MCQ",
+    "llm_predicted_category": "Character Detail",
+    "llm_predicted_difficulty": "Medium",
+    "source_reference": "Order of the Phoenix, Chapter 11",
+    "source_quote": "We are very pleased to welcome back Professor Grubbly-Plank, who will be taking Care of Magical Creatures lessons; we are also delighted to introduce Professor Umbridge, our new Defence Against the Dark Arts teacher.”",
+    "answer": "Professor Grubbly-Plank",
+    "question": "At the start-of-term feast in Harry's fifth year, who did Dumbledore announce would be taking Care of Magical Creatures lessons?",
+    "mcq_options": ["Professor Hagrid", "Professor Kettleburn", "Professor Sprout", "Professor Grubbly-Plank"]
+ }},
+ {{
+    "question_type": "MCQ",
+    "llm_predicted_category": "Spell/Charm",
+    "llm_predicted_difficulty": "Easy",
+    "source_reference": "Order of the Phoenix, Chapter 24",
+    "source_quote": "“The Headmaster has sent me to tell you, Potter, that it is his wish for you to study Occlumency this term.”",
+    "answer": "Occlumency",
+    "question": "What did Dumbledore want Harry to study privately with Snape in his fifth year?",
+    "mcq_options": [ "Legilimency", "Occlumency", "Apparition", "Divination"]
+}}
+]
+---END EXAMPLES---
+
+Now, using the ---SOURCE TEXT--- below to generate your questions.
+
+---SOURCE TEXT---
+{source_text}
+---END SOURCE TEXT---
