@@ -24,6 +24,7 @@
 - [X] **Corpus package tests** (Nov 2026) — `tests/corpus/`: corpus record models, qualify_corpus, sampling (select/show/promote), evidence files, references, preflight
 - [ ] **Test suite cleanup PR (runtime)** — pre-existing failures unrelated to the SDK migration (establish a green baseline before the offline refactor):
   - 6 files fail at collection: stale imports from moved modules (`test_experiment_prompt`, `test_gamecontroller`, `test_gameview`, `test_question`, `test_trivia`, `test_warmup`)
+  - `pytest.ini` sets `testpaths = tests/unit`, so a bare `pytest` (and any CI step relying on it) runs only these legacy tests and stops at the 6 collection errors. Once they're fixed or retired, set `testpaths` to every current test folder. Until then, name the folders (`pytest tests/pipelines tests/dev tests/core tests/corpus`). Blocks "CI on main" (Now/Next 3)
   - `test_structured_evaluators`: 19 failures — tests call old private names (`_check_numeric_answer` etc.); functions are now public
   - `test_player_str`: fails on Python 3.12 only (str-mixin enum formatting changed) — build expected string from `house.value`
   - `test_router::test_dispatch_log_emits_info`: expected `extra` missing the new `"stage": "router"` key
