@@ -503,10 +503,9 @@ the result here and record any resulting decision as an ADR or a pending design 
   restores the strategy's 4–6 per chapter, enforced by structure rather than by the
   prompt, and roughly doubles grounded EX per book (about 26 → 60 at the measured
   rate). Stretching is an EX problem at either batch size: see E12. Decided later
-  (Dec 29): Book 3 v3, a full re-run on the final setup. Not decided: 4–6 *per
-  chapter* in the prompt with two chapters per call (half the calls; untested). Trial
-  planned before the Book 3 re-run, so Books 3, 4 and 7 share whichever setup wins;
-  trial design and decision rule in the backlog.
+  (Dec 29): Book 3 v3, a full re-run on the final setup. Tried in E13 and not
+  adopted: 4–6 *per chapter* in the prompt with two chapters per call (fails the rule at
+  both thinking levels).
 - **Status:** concluded (Dec 24, 2026): one chapter per call adopted
 
 ## E12 — Quote first: response schema field order
@@ -725,12 +724,48 @@ the result here and record any resulting decision as an ADR or a pending design 
   - *Splices:* 12 of 47 (26%; round 3: 16 of 87, 18%).
 - **Possible cause:** with `minimal` thinking the model has little room to plan two
   counts before writing. Run B tests this.
-- **Next:** run B, the same prompts with `thinking_level: high` (a small code change:
-  the strategy's level is passed to the request when set). If even `high` fails the
-  rule, keep one chapter per call; if it passes, grade stretching and repeats, and
-  compare total tokens and time per book with one chapter per call (thinking tokens
-  bill as output, and slower calls add to the busy-period risk).
-- **Status:** running (Dec 29, 2026): run A fails the rule; run B (thinking) next
+- **Run B, `thinking_level: high`:** `test20261229_81fde166`, commit `5a63a813` (the
+  strategy's thinking level is passed to the request when set; made during the run from
+  the same files). 9 calls, none failed or needing attention; input 151.6k (as run A),
+  output 11.6k, thinking 28.7k (so `high` took effect).
+  - *Per call:* the split between the two chapters is now even (4–4, 3–3, 5–5; at worst
+    2–3), so with room to plan the model can keep two counts. The totals stay short:
+    64 questions in all (run A 47; round 3 87).
+  - *Per chapter, round 3 → run B* (thin chapters in bold):
+
+    | Chapter | EX | FR | MCQ |
+    |-|-|-|-|
+    | **7** | 5 → 4 | 5 → 5 | 5 → 4 |
+    | 8 | 4 → 4 | 5 → 5 | 5 → 4 |
+    | **9** | 5 → 3 | 4 → 4 | 5 → 3 |
+    | 10 | 5 → 3 | 5 → 4 | 5 → 3 |
+    | **17** | 5 → 2 | 5 → 4 | 5 → 3 |
+    | 18 | 4 → 3 | 5 → 4 | 5 → 2 |
+
+    Thin chapters: 5 of 9 cells within 1. FR holds on all three; EX and MCQ fall short
+    on chapters 9 and 17 (about 3 per chapter against 4–6 asked). **The rule fails.**
+  - *Attribution:* every claimed chapter is one of the call's two; by reading, one FR
+    question is credited to chapter 7 though its scene is in 8.
+  - *Splices:* 19 of 64 (30%; run A 26%, round 3 18%), rising with two chapters per
+    call.
+  - *Cost:* thinking adds 28.7k output-billed tokens, about 4.7 times run A's output
+    (8.6k); total 191.9k against 160.2k. Run time about the same (3 m 30 s against 3 m
+    51 s). The saving from half the calls (template sent half as often) is smaller than
+    what thinking adds at the output rate.
+- **Decision (Dec 29, 2026):** not adopted. One chapter per call stays for Books 3, 4
+  and 7: it gives each chapter its own quota by structure, without thinking tokens. Two
+  chapters per call fails the rule at both thinking levels; `high` thinking fixes the
+  balance between chapters but not the total for EX and MCQ. FR alone meets the rule,
+  but one setup for all types is simpler than a per-type batch size for a saving of
+  about 9 calls per book.
+- **Learned:** with `minimal` thinking (Flash-Lite's default) the model doesn't keep two
+  counts in one response; with `high` it does. Worth knowing for any prompt that asks
+  for per-part quotas.
+- **Candidate (not planned):** thinking at one chapter per call, for its effect on
+  grounding rather than coverage (EX stretching, FR/MCQ answers not in their quote),
+  against its token cost. The pipeline now passes a strategy's thinking level when set.
+- **Status:** concluded (Dec 29, 2026): not adopted; prompts kept at tag
+  `exp/two-per-call-trial`, not merged
 
 ## Candidates to move here from the backlog
 
