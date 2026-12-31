@@ -43,7 +43,7 @@ from prefect import flow, get_run_logger
 from core.constants import Book
 from core.models import DraftQuestion
 from core.telemetry import PassStatus
-from scripts.pipelines.generate_questions.prompts.pipeline_config import ENRICHMENT_STRATEGY
+from scripts.pipelines.generate_questions.prompts.pipeline_config import ENRICHMENT_STRATEGY, DEFAULT_BATCH_SIZE
 from scripts.pipelines.generate_questions.generate_questions import (CHECKPOINTS_DIR, PassResult,
                                                                      generation_pass,
                                                                      RUNS_DIR, OUTPUT_DIR, MANIFESTS_DIR,
@@ -216,7 +216,7 @@ def run_question_pipeline(run_id: str,
                           target_chapters: Optional[List[int]] = None,
                           tasks_to_run: Optional[List[str]] = None,
                           chapter_limit: Optional[int] = None,
-                          batch_size: int = 2,
+                          batch_size: int = DEFAULT_BATCH_SIZE,
                           runs_dir: Path = RUNS_DIR,
                           checkpoints_dir: Path = CHECKPOINTS_DIR,
                           output_dir: Path = OUTPUT_DIR,
