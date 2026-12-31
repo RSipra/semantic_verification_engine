@@ -256,7 +256,7 @@ def test_main_defaults_when_only_books_given(main_env):
     main_env.run("--books", "BOOK_3")
     flow = step(main_env, "flow")
     assert flow["target_chapters"] is None and flow["tasks_to_run"] is None
-    assert flow["chapter_limit"] is None and flow["batch_size"] == 2
+    assert flow["chapter_limit"] is None and flow["batch_size"] == 1   # the decided default
     assert step(main_env, "resolve_run_dirs") is False           # real run unless --trial
 
 

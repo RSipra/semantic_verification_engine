@@ -39,6 +39,8 @@ MODEL = "gemini-3.1-flash-lite"
 REJECTION_RATE_THRESHOLD = 0.7
 # Generation Pipeline settings (circuit breaker limit - how many failed runs before aborting pipeline)
 MAX_FAILURES = 5
+# Chapters per API call: one, so each chapter gets its own quota by structure (ADR-P2-028; tests pin it)
+DEFAULT_BATCH_SIZE = 1
 
 GENERATION_STRATEGY =[
     {

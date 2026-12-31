@@ -471,7 +471,7 @@ def test_add_generation_args_defaults():
     args = make_parser().parse_args(["--books", "BOOK_3"])
     assert args.books == ["BOOK_3"]
     assert args.tasks is None and args.chapters is None and args.limit is None
-    assert args.batch_size == 2
+    assert args.batch_size == 1          # the decided default: one chapter per call
 
 
 @pytest.mark.parametrize("argv, code", [

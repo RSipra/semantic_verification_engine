@@ -209,7 +209,7 @@ from core.telemetry import FailureMode, GenerationCallEntry, QuarantineEntry, St
 from scripts.pipelines.generate_questions.prompts.pipeline_config import (GENERATION_STRATEGY,
                                                                           GEN_STRATEGY_VERSION,
                                                                           REJECTION_RATE_THRESHOLD,
-                                                                          MAX_FAILURES)
+                                                                          MAX_FAILURES, DEFAULT_BATCH_SIZE)
 from scripts.corpus.preflight import run_preflight
 import notebook_support.notebook_config as nb_cfg
 
@@ -579,13 +579,15 @@ def add_generation_args(parser: argparse.ArgumentParser) -> None:
         help="Specific chapter numbers to run (e.g. 1 5 10). Default are all chapters in book.",
         default=None
     )
-    # 5. Number of chapters to batch together in a single API call (default is 2)
+    # 5. Number of chapters to batch together in a single API call.
+    #    Default 1: each chapter gets its own quota by structure (ADR-P2-028).
     parser.add_argument(
         "--batch-size",
         type=int,
-        default=2,
+        default=DEFAULT_BATCH_SIZE,
         metavar="BATCH_SIZE",
-        help="Chapters per API call. Default: 2 (Proven). Max Rec: 4."
+        help="Chapters per API call. Default: 1, so each chapter gets its own 4-6 questions per type. "
+             "Above 1, a call's questions are shared across its chapters.",
     )
 
 
@@ -1200,6 +1202,9 @@ def make_api_call(client: genai.Client,
         temperature=config.get('temperature', 0.7),
         top_p=config.get('top_p', 0.95),
         max_output_tokens=config.get('max_output_tokens', 12000),
+        # None (not set) → the model's default thinking level (Flash-Lite: minimal)
+        thinking_config=(types.ThinkingConfig(thinking_level=config["thinking_level"])
+                     if config.get("thinking_level") else None),
         response_mime_type="application/json",
         response_schema=config.get("json_response_schema"),  # None (not set) → plain JSON mode; see docstring
     )
@@ -2231,7 +2236,7 @@ def generation_pass(run_id: str,
                     target_chapters: Optional[List[int]] = None,
                     tasks_to_run: Optional[List[str]] = None,
                     chapter_limit: Optional[int] = None,
-                    batch_size: int =2,
+                    batch_size: int =DEFAULT_BATCH_SIZE,
                     runs_dir: Path = RUNS_DIR,
                     output_dir: Path = OUTPUT_DIR,
                     manifests_dir: Path = MANIFESTS_DIR,
@@ -2247,10 +2252,12 @@ def generation_pass(run_id: str,
         tasks_to_run (List[str], optional): Specific strategies to execute (e.g.
             `["MCQ_Generation"]`). Defaults to ALL strategies if None.
         chapter_limit (int, optional): Caps the number of chapters processed (useful for pilots).
-        batch_size (int, default=2): Source files per API call.
-            * **Default (2):** Question quality degrades with more source text
-              per call — a finding from prompt experimentation (not a token
-              limit). Two full chapters sits well within the model's TPM ceiling.
+        batch_size (int, default=DEFAULT_BATCH_SIZE): Source files per API call.
+            * **Default (1):** each chapter gets its own 4-6 questions per type.
+              With more chapters in a call, they share that call's questions, and
+              the thinner chapters get few or none (ADR-P2-028).
+            * Question quality also degrades with more source text per call, a
+              finding from prompt experimentation, not a token limit.
             * **Higher (10+):** For short thematic excerpts, on the assumption
               that what matters is total text rather than file count.
               NOTE: The pipeline supports this but it has not been run — the workable
@@ -2393,7 +2400,7 @@ def generation_pass(run_id: str,
 
         ## C. CHAPTER LOOP (CALL LEVEL)
         #     call = one API call over a chapter-chunk.
-        #     Loop through batch_size number of chapters per loop (default = 2)
+        #     Loop through batch_size number of chapters per loop (default = DEFAULT_BATCH_SIZE)
         batches = list(chunk_list(chapter_file_paths, batch_size))
         for i, chapter_batch in enumerate(batches):
 
