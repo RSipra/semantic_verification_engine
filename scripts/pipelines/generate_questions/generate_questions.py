@@ -1200,6 +1200,9 @@ def make_api_call(client: genai.Client,
         temperature=config.get('temperature', 0.7),
         top_p=config.get('top_p', 0.95),
         max_output_tokens=config.get('max_output_tokens', 12000),
+        # None (not set) → the model's default thinking level (Flash-Lite: minimal)
+        thinking_config=(types.ThinkingConfig(thinking_level=config["thinking_level"])
+                     if config.get("thinking_level") else None),
         response_mime_type="application/json",
         response_schema=config.get("json_response_schema"),  # None (not set) → plain JSON mode; see docstring
     )
