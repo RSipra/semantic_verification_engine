@@ -757,7 +757,7 @@ the result here and record any resulting decision as an ADR or a pending design 
   chapters per call fails the rule at both thinking levels; `high` thinking fixes the
   balance between chapters but not the total for EX and MCQ. FR alone meets the rule,
   but one setup for all types is simpler than a per-type batch size for a saving of
-  about 9 calls per book.
+  about 11 calls for Book 3.
 - **Learned:** with `minimal` thinking (Flash-Lite's default) the model doesn't keep two
   counts in one response; with `high` it does. Worth knowing for any prompt that asks
   for per-part quotas.

@@ -64,6 +64,7 @@ Every run also checks the map against the ADR files and the code:
 | P2-025 | `src/notebook_support/tracer_*_v0.py`, `src/notebook_support/tracer_utils.py`, `notebooks/01_demos/01_tracer/` |
 | P2-026 | `scripts/corpus/`, `data/06_books.dvc`, `tests/corpus/`, `scripts/pipelines/generate_questions/generate_questions.py` |
 | P2-027 | `scripts/corpus/preflight.py`, `scripts/pipelines/generate_questions/generate_questions.py`, `src/core/models.py`, `tests/pipelines/test_generate_questions.py` |
+| P2-028 | `scripts/pipelines/generate_questions/prompts/pipeline_config.py`, `scripts/pipelines/generate_questions/generate_questions.py`, `scripts/pipelines/generate_questions/run_question_pipeline.py`, `tests/pipelines/test_generate_questions.py`, `tests/pipelines/test_run_question_pipeline.py` |
 | P3-001 | None (deferred) |
 | P3-002 | None (deferred) |
 
