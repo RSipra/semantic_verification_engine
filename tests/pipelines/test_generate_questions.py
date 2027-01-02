@@ -683,6 +683,49 @@ def test_truncated_quote_quarantined_not_written(tmp_path):
     assert quarantine[0].record_ids == ["run_batch_call_0"]
     assert len(out.read_text(encoding="utf-8").splitlines()) == 1   # only the good one written
 
+# --- oversized-quote guard: quote_is_oversized ---
+
+def test_max_source_quote_chars_default():
+    # Pinned: changing the limit should be a decision, so this test must change with it
+    assert gen.MAX_SOURCE_QUOTE_CHARS == 1000
+
+
+@pytest.mark.parametrize(
+    "quote, expected",
+    [
+        ("x" * 999, False),
+        ("x" * 1000, False),          # at the limit: allowed
+        ("x" * 1001, True),
+        ("Invented short quote.", False),
+        (None, False),
+        (42, False),
+    ],
+    ids=["under_limit", "at_limit", "over_limit", "short", "none", "not_a_string"],
+)
+def test_quote_is_oversized(quote, expected):
+    assert gen.quote_is_oversized(quote) is expected
+
+
+def test_oversized_quote_quarantined_not_written(tmp_path):
+    question = make_question()
+    question["source_quote"] = "Invented sentence that runs on. " * 40   # ~1,300 characters
+    out = tmp_path / "q.jsonl"
+
+    drafts, quarantine, generated = gen.process_and_save_response(
+        run_id="run", batch_id="batch", call_id="call", llm_pass="generation",
+        parsed_response=[question, make_question(2)],
+        output_file=out,
+        full_metadata=make_metadata({FILE: SHA}),
+        finish_reason="STOP",
+        logger=logging.getLogger("test"),
+    )
+
+    assert generated == 2
+    assert len(drafts) == 1                       # the good record still goes through
+    assert len(quarantine) == 1
+    assert quarantine[0].failure_mode == FailureMode.OVERSIZED_QUOTE
+    assert quarantine[0].record_ids == ["run_batch_call_0"]
+    assert len(out.read_text(encoding="utf-8").splitlines()) == 1   # only the good one written
 
 # --- mcq_options shuffle: shuffle_mcq_options ---
 

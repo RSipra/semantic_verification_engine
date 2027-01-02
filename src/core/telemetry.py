@@ -30,6 +30,7 @@ class FailureMode(str, Enum):
     ID_MISMATCH = "id_mismatch" # response did not match existing id of question
     EMPTY_RESULT = "empty_result" # valid jsonl (passes parsable check) but empty list / zero records returned
     TRUNCATED_QUOTE = "truncated_quote"  # source_quote ends mid-clause (, or :): schema truncation signature
+    OVERSIZED_QUOTE = "oversized_quote"  # source_quote longer than MAX_SOURCE_QUOTE_CHARS (runaway quote)
 
 # Enum for pipeline payload LLM PassResult status
 class PassStatus(str, Enum):

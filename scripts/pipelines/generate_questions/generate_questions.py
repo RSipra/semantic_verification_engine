@@ -97,9 +97,10 @@ Three levels, from "stop everything" to "keep going and record it":
        empty_result. Each writes one quarantine entry, one call entry and one log line,
        then the loop moves to the next call.
     3. **Record-level failures** (records came back, some failed a record check):
-       truncated_quote (see SOURCE QUOTES) and dto_construction. Each rejected record
-       is quarantined; the call still succeeds and its valid records are written.
-       A rejection rate at or above REJECTION_RATE_THRESHOLD logs a warning.
+       truncated_quote (see SOURCE QUOTES), oversized_quote, and dto_construction.
+       Each rejected record is quarantined; the call still succeeds and its valid
+       records are written. A rejection rate at or above REJECTION_RATE_THRESHOLD
+       logs a warning.
 
     Circuit breaker: MAX_FAILURES consecutive failed calls (level 2, or a call where
     every record was rejected) stop the current strategy; other strategies still run.
@@ -210,7 +211,8 @@ from core.telemetry import FailureMode, GenerationCallEntry, QuarantineEntry, St
 from scripts.pipelines.generate_questions.prompts.pipeline_config import (GENERATION_STRATEGY,
                                                                           GEN_STRATEGY_VERSION,
                                                                           REJECTION_RATE_THRESHOLD,
-                                                                          MAX_FAILURES, DEFAULT_BATCH_SIZE)
+                                                                          MAX_FAILURES, DEFAULT_BATCH_SIZE,
+                                                                          MAX_SOURCE_QUOTE_CHARS)
 from scripts.corpus.preflight import run_preflight
 import notebook_support.notebook_config as nb_cfg
 
@@ -1508,6 +1510,17 @@ def shuffle_mcq_options(options: list[str], seed: str) -> list[str]:
     return random.Random(seed).sample(options,k=len(options))
 
 
+def quote_is_oversized(quote:Any)->bool:
+    """
+    Check if the source quote is longer than MAX_SOURCE_QUOTE_CHARS.
+    This indicates a runaway quote where the LLM copied more text
+    then what is needed for the record.
+
+    Only a str is checked; anything else returns False so DraftQuestion rejects it
+    (dto_construction) instead of this check crashing the call.
+    """
+    return isinstance(quote,str) and len(quote) > MAX_SOURCE_QUOTE_CHARS
+
 # response output helper: parse output and json output from the API call (helper)
 def process_and_save_response(run_id: str, batch_id: str, call_id: str, llm_pass: str,
                               parsed_response: List[Dict[str,Any]],
@@ -1568,11 +1581,6 @@ def process_and_save_response(run_id: str, batch_id: str, call_id: str, llm_pass
                 question_data['corpus_id'] = full_metadata.get('corpus_id')
                 question_data['source_chapter_sha256'] = full_metadata.get('source_chapter_sha256')
 
-                # MCQ: shuffle the options, seeded with syn_id - each record has own order and
-                #      the shuffling is reproducible.
-                if isinstance(question_data.get('mcq_options'), list):
-                    question_data["mcq_options"] = shuffle_mcq_options(question_data["mcq_options"], unique_id)
-
                 # Schema truncation guard (see quote_looks_truncated)
                 if quote_looks_truncated(question_data.get("source_quote")):
                     entry = build_quarantine_entry(
@@ -1590,6 +1598,31 @@ def process_and_save_response(run_id: str, batch_id: str, call_id: str, llm_pass
                     logger.warning("[call id: %s] %s: source_quote looks truncated, quarantined",
                                    call_id, unique_id)
                     continue
+
+                if quote_is_oversized(question_data.get("source_quote")):
+                    entry = build_quarantine_entry(
+                        run_id=run_id,
+                        call_id=call_id,
+                        question_type=full_metadata['question_type'],
+                        llm_pass=llm_pass,
+                        error="source_quote length exceeds the max length threshold",
+                        failure_mode=FailureMode.OVERSIZED_QUOTE,
+                        raw_record=question_data,
+                        record_ids=[unique_id],
+                        finish_reason=finish_reason,
+                        )
+                    quarantine.append(entry)
+                    logger.warning("[call id: %s] %s: source_quote is oversized (%s chars, limit %s)",
+                                    call_id, unique_id,
+                                    len(question_data["source_quote"]),
+                                    MAX_SOURCE_QUOTE_CHARS)
+                    continue
+
+                # MCQ: shuffle the options, seeded with syn_id - each record has own order and
+                #      the shuffling is reproducible.
+                if isinstance(question_data.get('mcq_options'), list):
+                    question_data["mcq_options"] = shuffle_mcq_options(
+                        question_data["mcq_options"], unique_id)
 
                 try:
                     # 3. Create DTO
