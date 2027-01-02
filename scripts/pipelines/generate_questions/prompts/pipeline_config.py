@@ -28,7 +28,8 @@ GenerateContentConfig(thinking_config=...); thinking experiment pending.
 from core.constants import QuestionType
 from core.models import LexDraftQuestion, BronzeStandard, BronzeMCQ, DraftQuestion
 import notebook_support.notebook_config as nb_cfg
-from scripts.pipelines.generate_questions.prompts.response_schemas import GenStdResponse, GenMcqResponse
+from scripts.pipelines.generate_questions.prompts.response_schemas import (GenStdResponse,
+                                                                           GenMcqResponse)
 
 # version of the generation strategy (for reproducibility and tracking)
 GEN_STRATEGY_VERSION = "generation_strategy_v1.0"
@@ -41,6 +42,9 @@ REJECTION_RATE_THRESHOLD = 0.7
 MAX_FAILURES = 5
 # Chapters per API call: one, so each chapter gets its own quota by structure (ADR-P2-028; tests pin it)
 DEFAULT_BATCH_SIZE = 1
+# Longest source_quote kept; longer ones are quarantined as oversized_quote. About twice the
+# normal maximum (435 to 486 characters in the E12 trials; one runaway quote reached 13,362).
+MAX_SOURCE_QUOTE_CHARS = 1000
 
 GENERATION_STRATEGY =[
     {
