@@ -120,11 +120,20 @@
 ## 8. Generation & Enrichment Pipelines (Phase 2)
 
 ### Done (Dec 2026)
+
+<details>
+<summary>Done items (Dec 2026)</summary>
+
 - [x] **"Calls needing attention" list in the report** — generation: question type × chapters + failure cause; enrichment: question type × call id + cause. Lets the user decide which chapters / calls to redo. Done: every call that lost output, with location and cause, in the receipt and report (no threshold; stored as data for the targeted re-run)
 - [x] **Circuit-breaker stop reason in the receipt** — a strategy aborted after `MAX_FAILURES` is currently only visible in the log. Done: `strategy_stops` in the receipt (chapters not attempted, failure streak, limit) and report; pass status PARTIAL
 - [x] **Same report layout for every pass** — inapplicable items shown as n/a with the reason; one-line description per section
+</details>
 
 ### Before the first book run
+
+<details>
+<summary>Done items (Dec 2026)</summary>
+
 - [X] **Pipeline orchestrator, full chain** (pending design change #4) — a parent flow running generation → lex → semantic as subflows. —> done Dec 2026; used for the Book 3 runs (v1, v2, v3)
   - [x] Its entry point mints the run id once and attaches file logging once; flows receive the run id and no longer mint it
   - [x] Between passes: continue with whatever survived; skip a pass only when its input is empty, and log why
@@ -135,6 +144,8 @@
   - [x] Done (Dec 2026) Trial run 11 Dec (BOOK_3, FR, limit 2): SUCCESS, 5 → 5 → 5, exit 0; the run’s log file covers all three passes. (`--books BOOK_3 --tasks FR_Generation --limit 2 --trial`);
   - Skipping on empty input is required, not optional: `enrichment_pass` raises on an empty `dto_list`, so without the skip an empty generation output would crash the run instead of ending it as FAILED
   - After the run, a person decides: move to validation, halt, or re-run (manual for now; could be automated from the run status later)
+</details>
+
 - [ ] `--trial` on the orchestrator is the integrated run (real API, trial tree); each module's `__main__` becomes a trial-only smoke test
   - [ ] module `__main__`s as trial-only smoke tests, wrapped in `main()`; design change #4 status and docs
   - [ ] With the smoke-test change: generation's `main()` switches to `resolve_run_dirs` and `run_cli`; remove the import-time `mkdir` loop in `generate_questions.py` (marked TODO in the code: it creates the real folders on every import, including tests and trial runs, and hides the missing-folder check); check `enrich_questions.py` for the same pattern
@@ -146,6 +157,10 @@
 - [ ] **E6 claim decomposition** — parked until after the book run. Decision grid in `notebooks/02_research/09_claim_decomp/claim_decomposition_plan.md`; no dependency on generation blocks the book run (plan § 4), so the gates run on the book run's output
 
 ### Before Books 4 and 7
+
+<details>
+<summary>Done: setup for the book runs (Dec 2026 – Jan 2027)</summary>
+
 - [X] **First book run** (11 Dec 2026): `run20261211_6887f760`, BOOK_3, all chapters, EX/FR/MCQ. SUCCESS, 147 → 147 → 147, exit 0, ~12 min, ~699k tokens (generation 582k). Losses all in generation: 2 unparseable responses (EX ch 21–22, MCQ ch 17–18), 1 rejected record (`dto_construction`, MCQ ch 13–14). Logs and receipts in git, questions in DVC (`data/08_generated.dvc`). Latency, not RPM, set the pace
 - [X] **Review Book 3's evidence** — `docs/run_reviews/2026-12-11_book3.md` (losses by cause, findings, decision: accept after re-runs)
   - [X] The 2 unparseable responses: 1 confirmed (unescaped speech marks in `source_quote`), 1 unknown (error in the truncated part); the same cause confirmed in an FR trial
@@ -180,8 +195,9 @@
   - [X] Fix the `prompt_id` drift found in round 2 (amended prompts commit; a test now checks each `prompt_id` against its file name); merged into main
   - [X] ~~If major stays above target: EX v0.4 grounding rules (every reason stated in the quote; skip kernels whose *why* isn't stated)~~ not needed: EX major 7% over rounds 2 and 3
   - [X] **Quotes that stop mid-sentence: the review check** — checked 1 Jan on E12 rounds 2 and 3 (174 quotes): a part is flagged when it doesn't end in `.` `!` `?` `…` `--` or `—` (closing marks allowed after them). Every real cut-off was the model stopping at a semicolon and dropping it, with the answer still in the quote; one false flag (heading text with no punctuation in the source); no misses among quotes ending on an abbreviation or on speech. Run on each book's output in its review (`scripts/dev/check_quote_endings.py`).
-  - [ ] **Quotes that stop mid-sentence: needed in the pipeline?** — decide after Books 3, 4 and 7: rare and mild → drop; frequent → `scripts/dev/` with tests, or a flag in the pipeline.
 - [X] **Oversized-quote guard** (E12: one FR quote ran to 13,362 characters with quote first; normal max 435): quarantine a `source_quote` above a limit (about 1,000 characters) as `oversized_quote`; a new `FailureMode`, a check in `process_and_save_response` next to the truncation guard, tests. Needed whatever the prompt trial shows: it was 1 in 84, so a clean trial can't prove it is fixed
+</details>
+
 - [X] **Book 3: v3 or keep v2** — decided 29 Dec: **v3**, a full re-run on the final setup (quote-first schema and its prompts, one chapter per call; two per call tried in E13 and not adopted), so Books 3, 4 and 7 share one setup. v2 is not promoted and stays the comparison
   - [ ] Run Book 3 v3 (`--books BOOK_3`) — ran 1 Jan (`run20270101_826b6bcf`): 309 → 308 → 288, PARTIAL (lex lost one MCQ batch of 20); then its run review with the run-review checks above; promote, `dvc add data/08_generated`, `dvc push`
 - [ ] **Books 4 and 7: preconditions**
@@ -194,6 +210,7 @@
 
 ### After the book runs
 Not blocking Books 4 and 7; do these once the book runs are in.
+- [ ] **Quotes that stop mid-sentence: needed in the pipeline?** — decide after Books 3, 4 and 7: rare and mild → drop; frequent → `scripts/dev/` with tests, or a flag in the pipeline.
 - [ ] **Drift check** — milestone trigger (`docs/README.md`, Drift check), run after the book run to use a quiet API window: `python scripts/dev/adr_drift_scope.py f69c64a` for the scope, compare, fix or schedule, add a row to the drift-check log. Include:
   - **Pending design change #2 (structural gate at the producer):** implemented in code. The semantic pass builds `BronzeStandard` / `BronzeMCQ` (the classes `core/models.py` labels the Bronze gate) through `output_dto`, with failures quarantined; the book run passed 147/147. Mark it implemented in `04_pending_design_changes.md` with the date and evidence
   - Its remaining doc actions: amend ADR-P2-011 (still places schema enforcement at the Silver entrance); design doc — invariant "every route into Bronze runs the structural gate", Figure 5, and the Bronze row of the data-tier table ("Raw / Ingestion & Schema Check" is pre-decision)
