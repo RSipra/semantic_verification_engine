@@ -185,6 +185,7 @@ import logging
 from pathlib import Path
 from typing import List, Optional, Dict, Any, Tuple, NoReturn
 import json
+import random
 import re
 import uuid
 from collections import Counter
@@ -1494,6 +1495,19 @@ def write_quarantine(entries: list[QuarantineEntry], run_id: str, llm_pass: str,
 
     logger.warning("Quarantined %d records to %s", len(entries), output_file)
 
+
+def shuffle_mcq_options(options: list[str], seed: str) -> list[str]:
+    """
+    Randomly rearrange the generated mcq_options list. Experimental
+    runs showed that model can have a bias in positioning the correct
+    answre within the list.
+
+    The same seed always gives the same order. Returns a new list; the
+    input is not changed.
+    """
+    return random.Random(seed).sample(options,k=len(options))
+
+
 # response output helper: parse output and json output from the API call (helper)
 def process_and_save_response(run_id: str, batch_id: str, call_id: str, llm_pass: str,
                               parsed_response: List[Dict[str,Any]],
@@ -1505,7 +1519,7 @@ def process_and_save_response(run_id: str, batch_id: str, call_id: str, llm_pass
     """
     Response processing layer 3: core logic. Adds run/call metadata to each parsed
     question (ids, model, prompt and pipeline versions, corpus lineage), and saves
-    each record to disk.
+    each record to disk. MCQ options are shuffled before saving (shuffle_mcq_options).
 
     Single candidate by design: tested candidate_count > 1 for variety;
     additional candidates were mostly repeats with marginal new questions,
@@ -1553,6 +1567,11 @@ def process_and_save_response(run_id: str, batch_id: str, call_id: str, llm_pass
                 # Lineage (ADR-P2-027): certified corpus + sha256 of each chapter in this call
                 question_data['corpus_id'] = full_metadata.get('corpus_id')
                 question_data['source_chapter_sha256'] = full_metadata.get('source_chapter_sha256')
+
+                # MCQ: shuffle the options, seeded with syn_id - each record has own order and
+                #      the shuffling is reproducible.
+                if isinstance(question_data.get('mcq_options'), list):
+                    question_data["mcq_options"] = shuffle_mcq_options(question_data["mcq_options"], unique_id)
 
                 # Schema truncation guard (see quote_looks_truncated)
                 if quote_looks_truncated(question_data.get("source_quote")):

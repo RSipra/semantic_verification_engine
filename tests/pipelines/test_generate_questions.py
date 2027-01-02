@@ -682,3 +682,68 @@ def test_truncated_quote_quarantined_not_written(tmp_path):
     assert quarantine[0].failure_mode == FailureMode.TRUNCATED_QUOTE
     assert quarantine[0].record_ids == ["run_batch_call_0"]
     assert len(out.read_text(encoding="utf-8").splitlines()) == 1   # only the good one written
+
+
+# --- mcq_options shuffle: shuffle_mcq_options ---
+
+OPTIONS = ["Blue", "Red", "Green", "Gold"]
+
+
+def test_shuffle_mcq_options_same_seed_same_order():
+    # Seeded: reprocessing the same response gives the same order
+    assert gen.shuffle_mcq_options(OPTIONS, "seed") == gen.shuffle_mcq_options(OPTIONS, "seed")
+
+
+def test_shuffle_mcq_options_keeps_the_options_and_leaves_the_input_unchanged():
+    original = list(OPTIONS)
+    shuffled = gen.shuffle_mcq_options(original, "seed")
+    assert sorted(shuffled) == sorted(OPTIONS)
+    assert original == OPTIONS                      # a new list, the input isn't shuffled in place
+
+
+def test_shuffle_mcq_options_moves_the_answer_to_every_position():
+    # Across records, the first option lands in all four positions: it really shuffles
+    positions = {gen.shuffle_mcq_options(OPTIONS, f"record_{i}").index("Blue") for i in range(40)}
+    assert positions == {0, 1, 2, 3}
+
+
+def make_mcq_question(n: int = 1) -> dict:
+    question = make_question(n)
+    question.update(question_type="MCQ", answer="Blue", mcq_options=list(OPTIONS))
+    return question
+
+
+def process(tmp_path, questions, question_type):
+    metadata = make_metadata({FILE: SHA})
+    metadata["question_type"] = question_type
+    out = tmp_path / "q.jsonl"
+    drafts, quarantine, _ = gen.process_and_save_response(
+        run_id="run", batch_id="batch", call_id="call", llm_pass="generation",
+        parsed_response=questions,
+        output_file=out,
+        full_metadata=metadata,
+        finish_reason="STOP",
+        logger=logging.getLogger("test"),
+    )
+    written = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    return drafts, quarantine, written
+
+
+def test_mcq_options_shuffled_by_syn_id_before_writing(tmp_path):
+    drafts, quarantine, written = process(tmp_path, [make_mcq_question()], "MCQ")
+
+    assert quarantine == []
+    [record] = written
+    expected = gen.shuffle_mcq_options(OPTIONS, "run_batch_call_0")  # seed: the record's syn_id
+    assert expected != OPTIONS                                       # so the test can see a shuffle
+    assert record["mcq_options"] == expected
+    assert drafts[0].mcq_options == expected                         # written record and DTO match
+    assert record["answer"] == "Blue"                               # the answer is matched by text
+
+
+def test_fr_record_has_no_options_to_shuffle(tmp_path):
+    drafts, quarantine, written = process(tmp_path, [make_question()], "FR")
+
+    assert quarantine == []
+    assert written[0]["mcq_options"] is None
+    assert drafts[0].mcq_options is None
