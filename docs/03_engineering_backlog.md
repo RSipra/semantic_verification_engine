@@ -3,7 +3,7 @@
 ## Now / Next
 1. Pipeline orchestrator, full chain only (§8; pending design change #4) — done Dec 2026 (§8; the smoke-test change and design change #4's docs remain)
 2. ~~First full book run, through the orchestrator~~ — done 11 Dec 2026 (`run20261211_6887f760`, BOOK_3, 147 questions)
-2a. Setup for Books 4 and 7: ~~one chapter per call (E11), quote-first schema + aligned prompts (E12)~~ both decided, E12 adopted 29 Dec; then the preconditions (§8, "Before Books 4 and 7")
+2a. Setup for Books 4 and 7: done except the enrichment response schema (a Book 3 v3 finding); Book 3 v3's run review next (§8, "Before Books 4 and 7")
 3. Hiring signal: CI on main, README (+ architecture diagram) and GitHub profile (§13; Execution plan, Sprint 2.5)
 4. Narrow model fix, minimal FastAPI on the VM, deploy from main (§3, §10; Execution plan, Sprint 2.5)
 5. ⏸ Deliberate pause. After it: model contract stage (2.6), validation pipeline v0 (2.7), claim decomposition E6 (2.8), stateless runtime + Cloud Run (2.9)
@@ -155,6 +155,9 @@
 - [X] **Dedicated Prefect server for the book run** (used for the book run, 11 Dec; steps in the orchestrator docstring; Ctrl+C recheck moved to the next section) — run `prefect server start` in its own terminal and point `PREFECT_API_URL` at it, instead of the temporary server each run starts. Gives a persistent UI with run history. Also fixes Ctrl+C: under the temporary server, Ctrl+C stops the server too, Prefect then fails to record the interrupt (`ConnectError: Connection refused`), and that error reaches `run_cli` instead of the `KeyboardInterrupt`, so the run exits as a crash (1) rather than interrupted (130). Recheck Ctrl+C → 130 once the server is separate
 
 - [ ] **E6 claim decomposition** — parked until after the book run. Decision grid in `notebooks/02_research/09_claim_decomp/claim_decomposition_plan.md`; no dependency on generation blocks the book run (plan § 4), so the gates run on the book run's output
+
+- [ ] **Enrichment response schema** (Book 3 v3 finding): an output schema per pass (lex: `question_id`, hints, `explanation`, `answer_variations`; sem: `question_id`, `semantic_entity_refs`, `semantic_lore_concepts`), so the model can't return invalid JSON or echo its input. New prompt versions with matching output rules and examples; fix the semantic prompt's invalid example; widen `check_prompt_examples.py`'s glob to the enrichment prompts. The v3 review sets the rest of the scope
+  - Then decide on a retry for unparseable calls, once Books 3, 4 and 7 show whether slips remain with the schema
 
 ### Before Books 4 and 7
 
